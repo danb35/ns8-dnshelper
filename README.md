@@ -459,6 +459,12 @@ What to know about each provider:
   field. Patched locally with a
   vendored copy of the package (`helper/internal/vendored/cloudflare`) until this is fixed
   upstream; see [issue #19](https://github.com/danb35/ns8-dnshelper/issues/19).
+  Cloudflare's API stores an "Auto" TTL as 1, which its name servers serve as 300 seconds; the
+  package read it as a 1-second TTL. The vendored copy reads it as 300, so the Records page,
+  exports and snapshots show 300, and writes a TTL of 300 back as Auto (proxied records are always
+  Auto at Cloudflare). A record set to 300 in Cloudflare's dashboard becomes Auto when dnshelper
+  rewrites it; both are served as 300. Snapshots taken before this change hold TTL 1 for those
+  records, so a diff against one shows a TTL change, and restoring one writes them as Auto.
 - **Core-Networks**: TTLs under 60 seconds are raised to 60, and a record without a TTL gets 1800.
   The service limits how often one can log in, so dnshelper keeps the session token (valid for an
   hour) between calls; see [Credentials](#credentials). Every change is committed to the name
@@ -669,6 +675,8 @@ live tests are in `helper/internal/app/live_test.go`, skipped unless a provider'
 - Cloudflare returns long TXT values with `" "` between strings and only deletes them when the
   outer quotes are present (a small adapter fixes the delete).
 - Cloudflare's `SetRecords` fails on multi-member RRsets, hence set-records is delete + append.
+- Cloudflare's "Auto" TTL (1 in its API) is read as 300 and 300 is written as Auto (patched in the
+  vendored package).
 - The libdns ClouDNS package (v1.2.0) is used as it is, with an adapter that turns ClouDNS's
   refusals (always HTTP 200 with `"status": "Failed"`) into structured errors. It sends MX and SRV
   priority, weight and port as explicit values, 0 included, and deletes by record ID.

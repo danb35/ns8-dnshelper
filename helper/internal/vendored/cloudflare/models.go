@@ -24,6 +24,16 @@ package cloudflare
 // 2026-09-30. Patched as a *uint16, set for MX records only, so other record
 // types still send no top-level priority. Both fixes match the patch prepared
 // for upstream libdns/cloudflare.
+//
+// PATCH (2026-11-29): Cloudflare's API uses ttl 1 to mean "automatic", which
+// its name servers serve as 300 seconds. Upstream passes it through as a
+// literal 1-second TTL, so every exported record came out as TTL 1 and a
+// zone moved to another DNS host that way served 1-second TTLs (seen live on
+// kirk.club). Reads now map 1 to 300 (ttlFromCloudflare); writes map 300
+// back to 1 (ttlToCloudflare), so an automatic record stays automatic when
+// dnshelper writes it back, and a proxied record (which Cloudflare keeps on
+// automatic) is never sent an explicit TTL. An explicit 300 set elsewhere
+// becomes automatic when dnshelper rewrites it; both are served as 300.
 
 import (
 	"encoding/json"
@@ -165,7 +175,7 @@ func ensureTrailingDot(s string) string {
 
 func (r cfDNSRecord) libdnsRecord(zone string) (libdns.Record, error) {
 	name := libdns.RelativeName(r.Name, zone)
-	ttl := time.Duration(r.TTL) * time.Second
+	ttl := ttlFromCloudflare(r.TTL) // PATCH: was time.Duration(r.TTL) * time.Second
 	switch r.Type {
 	case "A", "AAAA":
 		addr, err := netip.ParseAddr(r.Content)
@@ -263,6 +273,32 @@ func (r cfDNSRecord) mxPreference() uint16 {
 	return *r.Priority
 }
 
+// PATCH: Cloudflare's "automatic" TTL sentinel and the TTL it is served as.
+const (
+	cfAutoTTL       = 1
+	cfAutoTTLServed = 300
+)
+
+// PATCH: ttlFromCloudflare converts a TTL read from Cloudflare's API, mapping
+// the "automatic" sentinel to the TTL Cloudflare serves for it.
+func ttlFromCloudflare(ttl int) time.Duration {
+	if ttl == cfAutoTTL {
+		ttl = cfAutoTTLServed
+	}
+	return time.Duration(ttl) * time.Second
+}
+
+// PATCH: ttlToCloudflare converts a TTL to send to Cloudflare's API: 300 is
+// sent as "automatic", 0 stays 0 (left out of the request, so Cloudflare
+// picks, which is also automatic), anything else is sent as it is.
+func ttlToCloudflare(d time.Duration) int {
+	ttl := int(d.Seconds())
+	if ttl == cfAutoTTLServed {
+		return cfAutoTTL
+	}
+	return ttl
+}
+
 func cloudflareRecord(r libdns.Record) (cfDNSRecord, error) {
 	// Super annoyingly, the Cloudflare API says that a "Content"
 	// field can contain the record data as a string, and that the
@@ -291,7 +327,7 @@ func cloudflareRecord(r libdns.Record) (cfDNSRecord, error) {
 		// ID:   r.ID,
 		Name:    rr.Name,
 		Type:    rr.Type,
-		TTL:     int(rr.TTL.Seconds()),
+		TTL:     ttlToCloudflare(rr.TTL), // PATCH: was int(rr.TTL.Seconds())
 		Content: content,
 	}
 	switch rec := r.(type) {
