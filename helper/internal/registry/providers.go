@@ -118,7 +118,7 @@ func init() {
 			{Name: "zone_token", Label: "Zone:Read token, if api_token is scoped to a single zone", Secret: true},
 		},
 		Types:        []string{"A", "AAAA", "CAA", "CNAME", "MX", "NS", "SRV", "TXT"},
-		Notes:        "HTTPS/SVCB records are not supported by the provider package. TXT values containing a double quote or backslash are refused: the provider package does not escape them, so they do not round-trip.",
+		Notes:        "HTTPS/SVCB records are not supported by the provider package. TXT values containing a double quote or backslash are refused: the provider package does not escape them, so they do not round-trip. Cloudflare's Auto TTL is shown as 300 seconds, the TTL it is served with, and a TTL of 300 is written as Auto.",
 		TXTForbidden: "\"\\",
 		New: func(c map[string]string) any {
 			return cloudflareProvider{&cloudflare.Provider{APIToken: c["api_token"], ZoneToken: c["zone_token"]}}
