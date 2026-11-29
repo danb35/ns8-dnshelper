@@ -104,7 +104,10 @@ change event when zones change (follow the documented event naming convention).
   vendored copy: reads map 1 to 300, writes map 300 to 1, so an Auto record stays Auto when written
   back and a proxied record (always Auto at Cloudflare) is never sent an explicit TTL; an explicit
   300 becomes Auto when rewritten, served the same. Mapping on read in the provider covers every
-  path (records page, `get-records`, `export-zone`, snapshots, diffs, plans). The other providers
+  path (records page, `get-records`, `export-zone`, snapshots, diffs, plans). Snapshots taken
+  before the fix hold TTL 1; `dnshelper_lib` reads a TTL of 1 in a Cloudflare zone's snapshot as
+  300 (`_snapshot_records`: the snapshot view, its diff and so its revert, its zone-file export),
+  without rewriting the files, so old snapshots show no false TTL change. The other providers
   were checked in the code for a sentinel TTL: none maps a non-zero value to another TTL. Linode
   (`ttl_sec` 0), OVHcloud (`ttl` 0) and Hetzner (no TTL on the set) may use 0 or nothing for "the
   zone's default" (not checked live); dnshelper reads that as TTL unknown (exported under

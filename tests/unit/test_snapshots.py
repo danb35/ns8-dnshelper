@@ -122,6 +122,39 @@ class SnapshotTests(Base):
         self.assertEqual(out['remove'], [{'record': TXT, 'changed_by': ['module/mail1']}])
         self.assertEqual(self.calls()[-1]['req']['records'], [A1])
 
+    def old_cloudflare_snapshot(self):
+        """A snapshot as taken before PR #126: Cloudflare's Auto TTL stored as 1."""
+        auto = dict(A1, ttl=1)
+        self.respond({'get-records': {'ok': True, 'records': [auto, dict(TXT, ttl=120)]}})
+        return lib.create_snapshot({'zone': 'example.com'})['id']
+
+    def test_old_cloudflare_snapshots_read_auto_ttl_as_300(self):
+        sid = self.old_cloudflare_snapshot()
+        snap = lib.get_snapshot({'zone': 'example.com', 'id': sid})['snapshot']
+        self.assertEqual(snap['records'], [A1, dict(TXT, ttl=120)])
+        # the stored file is left as it was
+        path = os.path.join(self.state, 'snapshots', 'example.com', sid + '.json')
+        self.assertEqual([r['ttl'] for r in load(path)['records']], [1, 120])
+
+        self.respond({'diff-records': {'ok': True, 'records': [], 'changes': {'add': [], 'remove': []}}})
+        lib.diff_snapshot({'zone': 'example.com', 'id': sid})
+        self.assertEqual(self.calls()[-1]['req']['records'], [A1, dict(TXT, ttl=120)])
+
+        self.respond({'export-zone': {'ok': True, 'records': [], 'text': 'x'}})
+        lib.export_zone({'zone': 'example.com', 'snapshot': sid})
+        self.assertEqual(self.calls()[-1]['req']['records'], [A1, dict(TXT, ttl=120)])
+
+    def test_other_providers_keep_a_ttl_of_1(self):
+        sid = self.old_cloudflare_snapshot()
+        cred = lib._load_zones()['example.com']['credential']
+        path = os.path.join(self.state, 'credentials', cred + '.json')
+        c = load(path)
+        c['provider'] = 'powerdns'
+        with open(path, 'w') as f:
+            json.dump(c, f)
+        snap = lib.get_snapshot({'zone': 'example.com', 'id': sid})['snapshot']
+        self.assertEqual([r['ttl'] for r in snap['records']], [1, 120])
+
     def test_modules_cannot_use_snapshots(self):
         with as_module('mail1'):
             for fn, data in ((lib.list_snapshots, {'zone': 'example.com'}),

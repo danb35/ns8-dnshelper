@@ -464,7 +464,8 @@ What to know about each provider:
   exports and snapshots show 300, and writes a TTL of 300 back as Auto (proxied records are always
   Auto at Cloudflare). A record set to 300 in Cloudflare's dashboard becomes Auto when dnshelper
   rewrites it; both are served as 300. Snapshots taken before this change hold TTL 1 for those
-  records, so a diff against one shows a TTL change, and restoring one writes them as Auto.
+  records; dnshelper reads that as 300 too, so their diffs, reverts and zone-file exports are
+  unaffected (the snapshot files are not rewritten).
 - **Core-Networks**: TTLs under 60 seconds are raised to 60, and a record without a TTL gets 1800.
   The service limits how often one can log in, so dnshelper keeps the session token (valid for an
   hour) between calls; see [Credentials](#credentials). Every change is committed to the name

@@ -935,6 +935,27 @@ def _load_snapshot(zone, sid):
     return snap
 
 
+# Cloudflare's API stores an "Auto" TTL as 1, served as 300 seconds. The
+# helper reads it as 300 since PR #126; snapshots taken before that hold 1.
+# Reading them as 300 keeps their diffs (and so reverts) free of a TTL change
+# that is not one, and their zone-file exports free of 1-second TTLs. The
+# helper never reports a TTL of 1 for Cloudflare now, so no real TTL is
+# changed by this. Only reads are mapped: snapshot files stay as stored.
+_LEGACY_TTLS = {'cloudflare': {1: 300}}
+
+
+def _snapshot_records(zone, snap):
+    records = snap.get('records', [])
+    try:
+        provider = _zone_request(zone)['provider']
+    except (ActionError, OSError, KeyError, TypeError):
+        return records
+    legacy = _LEGACY_TTLS.get(provider)
+    if not legacy:
+        return records
+    return [dict(r, ttl=legacy[r['ttl']]) if r.get('ttl') in legacy else r for r in records]
+
+
 def _records_hash(records):
     rows = sorted([r['name'], r['type'], r.get('ttl', 0), r['data']] for r in records)
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
@@ -1043,8 +1064,9 @@ def get_snapshot(data):
     _refuse_modules()
     zone = _managed_zone(data)
     snap = _load_snapshot(zone, data['id'])
-    return {'snapshot': {k: snap.get(k) for k in ('id', 'zone', 'time', 'kind', 'action', 'caller', 'label',
-                                                  'records', 'changes')}}
+    out = {k: snap.get(k) for k in ('id', 'zone', 'time', 'kind', 'action', 'caller', 'label', 'changes')}
+    out['records'] = _snapshot_records(zone, snap)
+    return {'snapshot': out}
 
 
 def create_snapshot(data):
@@ -1090,7 +1112,7 @@ def diff_snapshot(data):
     zone = _managed_zone(data)
     snap = _load_snapshot(zone, data['id'])
     req = _zone_request(zone)
-    req.update(op='diff-records', records=snap.get('records', []))
+    req.update(op='diff-records', records=_snapshot_records(zone, snap))
     changes = call_helper(req)['changes']
     touched = {}
     for sid in _snapshot_ids(zone):
@@ -1270,7 +1292,7 @@ def export_zone(data):
     zone = _managed_zone(data)
     if data.get('snapshot'):
         snap = _load_snapshot(zone, data['snapshot'])
-        req = {'op': 'export-zone', 'zone': zone, 'records': snap.get('records', [])}
+        req = {'op': 'export-zone', 'zone': zone, 'records': _snapshot_records(zone, snap)}
         name = '%s-%s.zone' % (zone, data['snapshot'])
     else:
         req = _zone_request(zone)
