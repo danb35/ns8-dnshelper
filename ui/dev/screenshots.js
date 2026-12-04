@@ -1,13 +1,25 @@
 // Takes the screenshots of docs/USER-GUIDE.md from the UI harness. See "Screenshots" in
 // ui/dev/README.md. Runs in the Playwright image; HARNESS is the harness URL as seen from
 // the container, OUT the directory the PNG files are written to.
+const net = require("net");
 const { chromium } = require("playwright-core");
 
-const BASE = process.env.HARNESS || "http://host.docker.internal:8099/";
+const HARNESS = new URL(process.env.HARNESS || "http://host.docker.internal:8099/");
+// The UI needs crypto.randomUUID (ns8-ui-lib 2.2.2), which browsers offer only over HTTPS or on
+// localhost: open the harness through a forwarder on this container's localhost.
+const PORT = 8099;
+const BASE = `http://localhost:${PORT}/`;
+const forwarder = net.createServer((client) => {
+  const server = net.connect(HARNESS.port || 80, HARNESS.hostname);
+  client.pipe(server).pipe(client);
+  client.on("error", () => server.destroy());
+  server.on("error", () => client.destroy());
+});
 const OUT = process.env.OUT || "/out";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  await new Promise((r) => forwarder.listen(PORT, "127.0.0.1", r));
   const browser = await chromium.launch();
   const page = await browser.newPage({
     viewport: { width: 1360, height: 900 },
@@ -105,7 +117,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.request.post(BASE + "dev/delegate?module=dnsapi1&zone=customer-shop.com");
   await run(async (root, findBy, call, sleep, nav) => {
     const cfg = await call("get-configuration");
-    const cf = cfg.credentials[0].id;
+    const cf = cfg.credentials.find((c) => !c.delegated_to).id; // not the delegate's: ids are random
     const h = await call("add-credential", { name: "Hetzner - shop", provider: "hetzner", fields: { api_token: "hz-token-0123456789" } });
     await call("add-zone", { zone: "example.org", credential: cf });
     await call("add-zone", { zone: "my-shop.net", credential: h.id });
@@ -261,4 +273,5 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await shot("status");
 
   await browser.close();
+  forwarder.close();
 })().catch((e) => { console.error(e); process.exit(1); });
