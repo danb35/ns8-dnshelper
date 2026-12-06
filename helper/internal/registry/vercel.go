@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -24,8 +25,8 @@ import (
 // teams.
 //
 // From Vercel's OpenAPI description (openapi.vercel.sh, read 2026-12-06) and
-// the Vercel Terraform provider's client, NOT yet confirmed against the live
-// API:
+// the Vercel Terraform provider's client, confirmed against the live API the
+// same day unless marked otherwise:
 //
 //   - the token is sent as a Bearer token; teamId (or slug) in the query
 //     picks a team's domains;
@@ -36,10 +37,20 @@ import (
 //   - MX takes the preference as mxPriority, required; SRV takes an object
 //     srv {priority, weight, port, target}, HTTPS an object https {priority,
 //     target, params}. Every number is sent, 0 included (issue #19);
-//   - a record reads back with the whole value in "value" ("10 mail.example.
-//     net." for MX, "0 0 443 target." for SRV), as the Terraform provider
-//     parses it; a value without the priority is completed from mxPriority or
-//     priority, in case the list endpoint gives it apart;
+//   - the list endpoint gives MX and SRV with the whole value in "value"
+//     ("10 mail.example.net.", "0 0 443 target."), but HTTPS without its
+//     priority, which is in "priority"; a value without the priority is
+//     completed from mxPriority or priority;
+//   - IPv6 addresses are stored in upper case, and are read back in the
+//     usual form;
+//   - TXT values are sent and read back unquoted; double quotes, backslashes
+//     and values over 255 bytes round-trip;
+//   - adding a CAA record at a name makes Vercel add its own CAA records for
+//     the authorities it uses (pki.goog, sectigo.com) there; they go when the
+//     last other CAA record at the name is deleted;
+//   - the rate limit is 50 requests a minute (X-RateLimit-Limit, with
+//     X-RateLimit-Reset); a 429 is waited out, up to 90 seconds at a time;
+//   - a wrong token gets 403;
 //   - the TTL is between 60 and 2147483647; without one a record gets 60;
 //   - lists are paged: pagination.next is a time stamp passed as "until".
 type vercelProvider struct {
@@ -111,7 +122,7 @@ func (p *vercelProvider) query(path string) string {
 }
 
 // do sends one request. Vercel answers 429 when a rate limit is reached and
-// says in X-RateLimit-Reset (Unix seconds) when it ends; a wait of up to 30
+// says in X-RateLimit-Reset (Unix seconds) when it ends; a wait of up to 90
 // seconds is waited out, a few times.
 func (p *vercelProvider) do(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	var payload []byte
@@ -130,7 +141,7 @@ func (p *vercelProvider) do(ctx context.Context, method, path string, body any) 
 		if reset, e := strconv.ParseInt(hdr.Get("X-RateLimit-Reset"), 10, 64); e == nil {
 			wait = time.Until(time.Unix(reset, 0)) + time.Second
 		}
-		if wait > 30*time.Second {
+		if wait > 90*time.Second {
 			return status, out, nil
 		}
 		if wait < time.Second {
@@ -321,6 +332,11 @@ func (r vcRecord) toLibdns() libdns.RR {
 	switch {
 	case isTXT(typ):
 		data = txtUnquote(data)
+	case typ == "A" || typ == "AAAA":
+		// Vercel stores IPv6 addresses in upper case (seen live).
+		if ip, err := netip.ParseAddr(data); err == nil {
+			data = ip.String()
+		}
 	case typ == "MX" && len(f) == 1, typ == "SRV" && len(f) == 3:
 		f = append([]string{prio()}, f...)
 	case typ == "HTTPS" && len(f) > 0:
@@ -448,7 +464,9 @@ func (p *vercelProvider) AppendRecords(ctx context.Context, zone string, recs []
 		if err := p.create(ctx, zone, r); err != nil {
 			return done, err
 		}
-		done = append(done, recs[i])
+		rr := recs[i].RR()
+		rr.Data = strings.TrimSpace(rr.Data) // an HTTPS record without parameters ends in a space
+		done = append(done, rr)
 	}
 	return done, nil
 }

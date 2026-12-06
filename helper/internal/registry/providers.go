@@ -53,8 +53,8 @@ package registry
 //     another type, see the file's comment); the priority is a *int sent
 //     whenever the type has one, so an explicit 0 is always present, verified
 //     live with a 0 0 443 SRV record.
-//   - vercel.go (this package, added after the audit): safe by
-//     construction, NOT yet verified live. Its own client, not
+//   - vercel.go (this package, added after the audit): safe, verified live
+//     with a 0 0 443 SRV record and an MX of preference 0. Its own client, not
 //     github.com/libdns/vercel (which has no priority or SRV fields at all);
 //     MX's mxPriority is an *int, always set, and the srv and https objects
 //     have plain ints without omitempty, so 0 is always sent
@@ -357,10 +357,10 @@ func init() {
 		Label: "Vercel",
 		Fields: []contract.Field{
 			{Name: "api_token", Label: "Access token (Account Settings > Tokens), scoped to the team that holds the domains", Secret: true, Required: true},
-			{Name: "team", Label: "Team ID (team_...) or slug, for domains that belong to a team"},
+			{Name: "team", Label: "Team ID (team_...) or slug, if the token reaches more than one team"},
 		},
 		Types: []string{"A", "AAAA", "CAA", "CNAME", "HTTPS", "MX", "NS", "SRV", "TXT"},
-		Notes: "Create the token under Account Settings > Tokens and scope it to the team (or personal account) that holds the domains; a Vercel token cannot be limited to DNS or to some domains, so it can change everything in that scope. For a team's domains, also give the team's ID (team_..., under the team's Settings) or its slug. The records are only served when the domain uses Vercel's name servers. Vercel does not accept a TTL under 60 seconds: shorter ones become 60, and a record without a TTL gets 60. ALIAS records are shown but cannot be added here.",
+		Notes: "Create the token under Account Settings > Tokens and scope it to the team (or personal account) that holds the domains; a Vercel token cannot be limited to DNS or to some domains, so it can change everything in that scope. A token scoped to one team reaches that team's domains; give the team's ID (team_..., under the team's Settings) or slug only if the token's scope is wider. The records are only served when the domain uses Vercel's name servers. Vercel does not accept a TTL under 60 seconds: shorter ones become 60, and a record without a TTL gets 60. Adding a CAA record makes Vercel add its own CAA records (for the certificate authorities it uses) at the same name; they go away with the last of yours. Vercel allows 50 API requests a minute; dnshelper waits when the limit is reached, so large changes can be slow. ALIAS records are shown but cannot be added here.",
 		New: func(c map[string]string) any {
 			return &vercelProvider{APIToken: c["api_token"], Team: strings.TrimSpace(c["team"])}
 		},

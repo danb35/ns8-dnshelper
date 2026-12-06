@@ -212,6 +212,7 @@ func TestVercelReadForms(t *testing.T) {
 		`{"id":"5","name":"x","type":"TXT","value":"plain text","ttl":60}`:                             "x TXT plain text",
 		`{"id":"6","name":"","type":"HTTPS","value":"1 example.net alpn=h2","ttl":60}`:                 "@ HTTPS 1 example.net. alpn=h2",
 		`{"id":"7","name":"","type":"ALIAS","value":"cname.vercel-dns.com","ttl":60}`:                  "@ ALIAS cname.vercel-dns.com.",
+		`{"id":"9","name":"v6","type":"AAAA","value":"2001:DB8::1","ttl":60}`:                          "v6 AAAA 2001:db8::1",
 		`{"id":"8","name":"","type":"CAA","value":"0 issue \"letsencrypt.org\"","ttl":60}`:             "@ CAA 0 issue \"letsencrypt.org\"",
 	} {
 		var r vcRecord
