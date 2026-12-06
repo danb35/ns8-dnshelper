@@ -81,6 +81,11 @@ change event when zones change (follow the documented event naming convention).
   replaced by `registry/ionos.go`. 2026-09-28: `libdns/ovh` v1.1.0 only knows OVH's older
   application-key login, not OAuth2 service accounts; `registry/ovh.go` talks to the API itself and
   takes either.
+  2026-12-06: `libdns/vercel` (libdns v1 API since 2026-07) has no MX priority or SRV fields and no
+  teams; `registry/vercel.go` talks to the Vercel API itself, written from Vercel's OpenAPI
+  description and the Vercel Terraform provider's client. **VERIFY** against a live account: the
+  value format records are listed with (whole value, or the priority apart), TXT quoting and
+  long values, the error body, paging, and the rate limit.
   2026-11-09: `libdns/cloudns` v1.2.0 (libdns v1 API) is used as it is, behind a small adapter
   (`registry/cloudns.go`) that maps ClouDNS's `"status": "Failed"` answers to structured errors;
   tested live. ClouDNS drops `"` from TXT values and its name servers drop `\`, so both are refused.

@@ -421,8 +421,9 @@ ns8-powerdns zones", and powerdns DESIGN §8.
 ## Providers
 
 Supported providers today: Cloudflare, ClouDNS, Core-Networks (core-networks.de, new in 0.2.0), deSEC, DigitalOcean, Gandi LiveDNS, GoDaddy, Google Cloud DNS, Hetzner (Cloud DNS API), IONOS, Linode (Akamai), name.com, OVHcloud, Porkbun,
-PowerDNS (HTTP API), RFC 2136, Amazon Route 53 and Vultr. All have been tested live: Cloudflare, ClouDNS, Core-Networks, deSEC, DigitalOcean, Gandi, GoDaddy, Google Cloud DNS, Hetzner, IONOS, Linode, name.com, OVHcloud, Porkbun, Route 53 and Vultr against
-real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helper/testdata/powerdns/README.md)), RFC 2136 against a local BIND (see [helper/testdata/bind](helper/testdata/bind/README.md)) and Technitium DNS Server 15.5 in Docker (see [helper/testdata/technitium](helper/testdata/technitium/README.md)).
+PowerDNS (HTTP API), RFC 2136, Amazon Route 53, Vercel and Vultr. All but Vercel have been tested live: Cloudflare, ClouDNS, Core-Networks, deSEC, DigitalOcean, Gandi, GoDaddy, Google Cloud DNS, Hetzner, IONOS, Linode, name.com, OVHcloud, Porkbun, Route 53 and Vultr against
+real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helper/testdata/powerdns/README.md)), RFC 2136 against a local BIND (see [helper/testdata/bind](helper/testdata/bind/README.md)) and Technitium DNS Server 15.5 in Docker (see [helper/testdata/technitium](helper/testdata/technitium/README.md)). Vercel is tested only against a fake of its API
+built from Vercel's OpenAPI description, not yet against a live account.
 
 | Provider | Credentials | Record types | Zones listed in the wizard |
 |---|---|---|---|
@@ -441,6 +442,7 @@ real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helpe
 | OVHcloud | Client ID and secret of a service account (OAuth2) with an IAM policy for the zones, or the older application key, application secret and consumer key; the endpoint (`ovh-eu`, `ovh-ca` or `ovh-us`) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Porkbun | API key and secret API key | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Route 53 | Access key ID and secret access key of an IAM user (policy below) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes (public hosted zones) |
+| Vercel (not yet tested live) | Access token scoped to the team (or personal account) that holds the domains; the team's ID or slug for a team's domains | A, AAAA, CAA, CNAME, HTTPS, MX, NS, SRV, TXT | Yes |
 | Vultr | API key of a service user with the Manage DNS policy (the account's own key works too, but reaches the whole account); the node's address must be in the key's access control list | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | PowerDNS | API URL of the Authoritative server, its API key and server id (usually `localhost`) | A, AAAA, CAA, CNAME, HTTPS, MX, NS, PTR, SRV, SVCB, TXT | Yes (native and primary zones) |
 | RFC 2136 | Server address, TSIG key name, algorithm and key | A, AAAA, CAA, CNAME, HTTPS, MX, NS, SRV, SVCB, TXT | No: type the zone |
@@ -581,6 +583,14 @@ What to know about each provider:
   }
   ```
   TXT values, including ones with `"` or `\`, are stored as written.
+- **Vercel** (not yet tested live): create an access token under Account Settings > Tokens and
+  scope it to the team (or personal account) that holds the domains. Vercel tokens cannot be
+  limited to DNS or to some domains: the token can change everything in that scope, so prefer a
+  team of its own for the domains if that matters. For a team's domains, also give the team's ID
+  (`team_...`, under the team's Settings) or its slug. Records are only served while the domain
+  uses Vercel's name servers. TTLs under 60 seconds are raised to 60, and a record without a TTL
+  gets 60. ALIAS records are shown on the Records page but cannot be added. dnshelper talks to
+  the API itself rather than through `github.com/libdns/vercel` (see below).
 - **Vultr**: the account's API key (Account > API at my.vultr.com) reaches the whole account, not
   only DNS. Prefer a **service user** of your organization with only the **Manage DNS** policy:
   its API key can list domains and change their records, and is refused account details and
@@ -670,7 +680,7 @@ has no buildah.
 The providers, their credentials and their limits are described under [Providers](#providers). The
 live tests are in `helper/internal/app/live_test.go`, skipped unless a provider's variables are set
 (never put tokens or keys in a file). They found these provider-package quirks, handled in
-`registry/providers.go`, `registry/cloudns.go`, `registry/hetzner.go`, `registry/godaddy.go`, `registry/desec.go`, `registry/digitalocean.go`, `registry/gandi.go`, `registry/googleclouddns.go`, `registry/ionos.go`, `registry/linode.go`, `registry/namedotcom.go`, `registry/ovh.go`, `registry/porkbun.go`, `registry/powerdns.go`, `registry/route53.go`, `registry/vultr.go`,
+`registry/providers.go`, `registry/cloudns.go`, `registry/hetzner.go`, `registry/godaddy.go`, `registry/desec.go`, `registry/digitalocean.go`, `registry/gandi.go`, `registry/googleclouddns.go`, `registry/ionos.go`, `registry/linode.go`, `registry/namedotcom.go`, `registry/ovh.go`, `registry/porkbun.go`, `registry/powerdns.go`, `registry/route53.go`, `registry/vercel.go`, `registry/vultr.go`,
 `dnsops` and the registry's `TXTForbidden`:
 
 - Cloudflare returns long TXT values with `" "` between strings and only deletes them when the
@@ -759,6 +769,11 @@ live tests are in `helper/internal/app/live_test.go`, skipped unless a provider'
   takes the last record with the same name, whatever its type or value, and its SetRecords updates
   one record instead of replacing the set. `registry/vultr.go` talks to the API itself, deleting
   by record ID and always sending the priority of MX and SRV records, 0 included.
+- The libdns Vercel package (v1 API since July 2026) cannot be used: its record has only a type,
+  name, value and TTL, so it can send neither an MX's priority nor an SRV's priority, weight,
+  port and target, which Vercel requires as separate fields, and it knows no teams.
+  `registry/vercel.go` talks to the API itself, always sending those numbers, 0 included. Written
+  from Vercel's OpenAPI description, not yet checked against a live account.
 - name.com accepts no TTL under 300 seconds, so an adapter raises shorter or unset ones. It reads a
   TXT value as zone-file text: `"` and `\` do not round-trip and are refused.
 - Core-Networks has no libdns package; `registry/corenetworks.go` talks to the API. It differs from

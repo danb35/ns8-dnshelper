@@ -66,6 +66,10 @@ package app
 //
 //	DNSHELPER_LIVE_CLOUDNS_SUB_ID=... DNSHELPER_LIVE_CLOUDNS_PASSWORD=... DNSHELPER_LIVE_CLOUDNS_ZONE=example.com go test ...
 //
+// Vercel (DNSHELPER_LIVE_VERCEL_TEAM: a team ID or slug, for a team's domain):
+//
+//	DNSHELPER_LIVE_VERCEL_TOKEN=... DNSHELPER_LIVE_VERCEL_ZONE=example.com go test ...
+//
 // Vultr:
 //
 //	DNSHELPER_LIVE_VULTR_TOKEN=... DNSHELPER_LIVE_VULTR_ZONE=example.com go test ...
@@ -233,6 +237,16 @@ func liveTarget(provider string) (zone string, cred map[string]string) {
 			return "", nil
 		}
 		return zone, cred
+	case "vercel":
+		token, zone := os.Getenv("DNSHELPER_LIVE_VERCEL_TOKEN"), os.Getenv("DNSHELPER_LIVE_VERCEL_ZONE")
+		if token == "" || zone == "" {
+			return "", nil
+		}
+		cred = map[string]string{"api_token": token}
+		if team := os.Getenv("DNSHELPER_LIVE_VERCEL_TEAM"); team != "" {
+			cred["team"] = team
+		}
+		return zone, cred
 	case "vultr":
 		token, zone := os.Getenv("DNSHELPER_LIVE_VULTR_TOKEN"), os.Getenv("DNSHELPER_LIVE_VULTR_ZONE")
 		if token == "" || zone == "" {
@@ -302,7 +316,7 @@ func liveCacheDir() string {
 	return cacheDir
 }
 
-var allProviders = []string{"cloudflare", "cloudns", "corenetworks", "desec", "digitalocean", "gandi", "godaddy", "googleclouddns", "hetzner", "ionos", "linode", "namedotcom", "ovh", "porkbun", "powerdns", "rfc2136", "route53", "vultr"}
+var allProviders = []string{"cloudflare", "cloudns", "corenetworks", "desec", "digitalocean", "gandi", "godaddy", "googleclouddns", "hetzner", "ionos", "linode", "namedotcom", "ovh", "porkbun", "powerdns", "rfc2136", "route53", "vercel", "vultr"}
 
 func (l *live) name(n int) string { return fmt.Sprintf("%s-%d", l.prefix, n) }
 
@@ -486,6 +500,20 @@ func TestLiveBadCredentialsClouDNS(t *testing.T) {
 		}
 		if strings.Contains(fmt.Sprint(r.Error), "not-the-password") {
 			t.Fatal("password echoed")
+		}
+	})
+}
+
+func TestLiveBadCredentialsVercel(t *testing.T) {
+	eachLive(t, []string{"vercel"}, func(t *testing.T, l *live) {
+		r := l.run(contract.OpValidate, func(q *contract.Request) {
+			q.Credentials = map[string]string{"api_token": "NOTTHETOKEN0123456789abcdefgh"}
+		})
+		if r.OK || r.Error.Code != contract.CodeAuthFailed {
+			t.Fatalf("want auth_failed, got ok=%v err=%+v", r.OK, r.Error)
+		}
+		if strings.Contains(fmt.Sprint(r.Error), "NOTTHETOKEN") {
+			t.Fatal("token echoed")
 		}
 	})
 }
