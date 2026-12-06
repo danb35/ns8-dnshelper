@@ -44,6 +44,10 @@ docker run --rm -v "$PWD/ui/dev:/work" -v /tmp/shots:/out -w /work \
     bash -c "npm init -y >/dev/null && npm i playwright-core@1.49.1 >/dev/null && OUT=/out node screenshots.js"
 ```
 
+The UI needs `crypto.randomUUID`, which browsers offer only over HTTPS or on `localhost`, so the
+script opens the harness through a forwarder on the container's own `localhost`. For the same reason,
+open the harness by hand at `http://127.0.0.1:8099/`, not at a LAN address.
+
 Set `LOCALE` (for example `-e LOCALE=de-DE` on the `docker run`) to take the pictures in another
 language, to check that translated labels fit; the script finds pages by their place in the menu,
 not their name.

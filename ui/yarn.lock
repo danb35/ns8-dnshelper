@@ -1443,7 +1443,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@nethserver/ns8-ui-lib@npm:^2.0.0":
+"@nethserver/ns8-ui-lib@npm:^2.2.2":
   version: 2.2.2
   resolution: "@nethserver/ns8-ui-lib@npm:2.2.2"
   dependencies:
@@ -11872,7 +11872,7 @@ __metadata:
     "@babel/eslint-parser": "npm:^7.11.0"
     "@carbon/icons-vue": "npm:^10.37.0"
     "@carbon/vue": "npm:^2.40.0"
-    "@nethserver/ns8-ui-lib": "npm:^2.0.0"
+    "@nethserver/ns8-ui-lib": "npm:^2.2.2"
     "@vue/cli-plugin-babel": "npm:~4.5.18"
     "@vue/cli-plugin-eslint": "npm:~4.5.18"
     "@vue/cli-plugin-router": "npm:~4.5.18"
