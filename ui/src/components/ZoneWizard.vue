@@ -13,7 +13,6 @@
     :isNextDisabled="isNextDisabled"
     :isNextLoading="busy"
     :isLastStep="isLastStep"
-    auto-hide-off
     @cancel="hide"
     @modal-hidden="hide"
     @previousStep="previousStep"
