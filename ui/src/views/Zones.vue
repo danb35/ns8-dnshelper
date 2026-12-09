@@ -63,7 +63,7 @@
           <NsDataTable
             :allRows="zoneRows"
             :columns="zoneColumns"
-            :rawColumns="['zone', 'provider', 'credential']"
+            :rawColumns="['zone', 'provider', 'credential', 'health']"
             :sortable="true"
             :pageSizes="[10, 25, 50]"
             :overflow-menu="true"
@@ -118,12 +118,39 @@
                 <cv-data-table-cell>{{
                   row.credentialName
                 }}</cv-data-table-cell>
+                <cv-data-table-cell>
+                  <NsTag
+                    v-if="row.health"
+                    :label="$t('health.status_' + row.health)"
+                    :kind="healthTagKind(row.health)"
+                  />
+                  <span v-else class="muted">{{ $t("health.off") }}</span>
+                </cv-data-table-cell>
                 <cv-data-table-cell class="table-overflow-menu-cell">
                   <cv-overflow-menu flip-menu class="table-overflow-menu">
                     <cv-overflow-menu-item @click="validateZone(row)">
                       <NsMenuItem
                         :icon="Checkmark20"
                         :label="$t('zones.validate')"
+                      />
+                    </cv-overflow-menu-item>
+                    <cv-overflow-menu-item @click="showHealth(row)">
+                      <NsMenuItem
+                        :icon="Activity20"
+                        :label="$t('health.details')"
+                      />
+                    </cv-overflow-menu-item>
+                    <cv-overflow-menu-item
+                      :disabled="loading.health"
+                      @click="toggleHealth(row)"
+                    >
+                      <NsMenuItem
+                        :icon="Activity20"
+                        :label="
+                          row.healthEnabled
+                            ? $t('health.turn_off')
+                            : $t('health.turn_on')
+                        "
                       />
                     </cv-overflow-menu-item>
                     <cv-overflow-menu-item
@@ -292,6 +319,11 @@
       </cv-row>
     </cv-grid>
 
+    <ZoneHealth
+      :isShown="isHealthShown"
+      :zone="healthZone"
+      @hide="isHealthShown = false"
+    />
     <ZoneWizard
       :isShown="isWizardShown"
       :providers="providers"
@@ -448,13 +480,15 @@ import {
   PageTitleService,
 } from "@nethserver/ns8-ui-lib";
 import DnsHelperService from "../mixins/dnshelper";
+import Activity20 from "@carbon/icons-vue/es/activity/20";
 import ZoneWizard from "../components/ZoneWizard";
+import ZoneHealth from "../components/ZoneHealth";
 import CredentialModal from "../components/CredentialModal";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 
 export default {
   name: "Zones",
-  components: { ZoneWizard, CredentialModal, ConfirmDeleteModal },
+  components: { ZoneWizard, ZoneHealth, CredentialModal, ConfirmDeleteModal },
   mixins: [
     DnsHelperService,
     QueryParamService,
@@ -467,6 +501,10 @@ export default {
   },
   data() {
     return {
+      Activity20,
+      healthZones: [],
+      isHealthShown: false,
+      healthZone: "",
       q: { page: "zones" },
       urlCheckInterval: null,
       providers: [],
@@ -492,6 +530,7 @@ export default {
         removeCredential: false,
         takeOver: false,
         sync: false,
+        health: false,
       },
       error: {
         load: "",
@@ -506,7 +545,7 @@ export default {
   computed: {
     ...mapState(["core", "appName"]),
     zoneColumns() {
-      return ["zone", "provider", "credential"].map((c) =>
+      return ["zone", "provider", "credential", "health"].map((c) =>
         this.$t("zones.col_" + c)
       );
     },
@@ -535,6 +574,8 @@ export default {
             ? cred.name
             : this.$t("zones.missing_credential"),
           providerLabel: cred ? this.providerLabel(cred.provider) : "-",
+          health: z.health || "",
+          healthEnabled: this.healthZones.includes(z.zone),
         };
       });
     },
@@ -593,10 +634,43 @@ export default {
         this.providers = providers.providers;
         this.credentials = config.credentials;
         this.zones = config.zones;
+        this.healthZones = config.settings.health.zones;
       } catch (err) {
         this.error.load = this.errorText(err);
       }
       this.loading.load = false;
+    },
+    healthTagKind(status) {
+      return (
+        { ok: "green", warning: "magenta", failed: "red" }[status] || "gray"
+      );
+    },
+    showHealth(row) {
+      this.healthZone = row.zone;
+      this.isHealthShown = true;
+    },
+    async toggleHealth(row) {
+      const on = !row.healthEnabled;
+      const zones = on
+        ? [...this.healthZones, row.zone]
+        : this.healthZones.filter((z) => z !== row.zone);
+      this.loading.health = true;
+      try {
+        await this.callAction("configure-module", {
+          data: { health: { zones } },
+        });
+        this.say(
+          "success",
+          this.$t(on ? "health.turned_on_title" : "health.turned_off_title"),
+          this.$t(on ? "health.turned_on" : "health.turned_off", {
+            zone: row.zone,
+          })
+        );
+        await this.load();
+      } catch (err) {
+        this.say("error", this.$t("health.cannot_change"), this.errorText(err));
+      }
+      this.loading.health = false;
     },
     say(kind, title, text) {
       this.notice = { kind, title, text };
@@ -803,5 +877,9 @@ export default {
 .section-intro {
   margin-bottom: $spacing-05;
   max-width: 50rem;
+}
+
+.muted {
+  opacity: 0.7;
 }
 </style>

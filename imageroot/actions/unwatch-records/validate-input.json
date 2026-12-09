@@ -1,0 +1,61 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "unwatch-records input",
+    "$id": "http://nethserver.org/json-schema/task/input/dnshelper/unwatch-records",
+    "description": "Stop watching records; only the caller's own watches are removed.",
+    "examples": [
+        {
+            "zone": "example.com",
+            "records": [
+                {
+                    "name": "@",
+                    "type": "MX"
+                }
+            ]
+        }
+    ],
+    "type": "object",
+    "required": [
+        "zone",
+        "records"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "zone": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 253,
+            "description": "DNS zone, like 'example.com'"
+        },
+        "records": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "type"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 253,
+                        "description": "Relative to the zone, '@' for the apex"
+                    },
+                    "type": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]{1,10}$"
+                    },
+                    "data": {
+                        "type": "string",
+                        "maxLength": 4096,
+                        "description": "Optional: the value the servers must serve. Without it they must agree on a non-empty answer"
+                    }
+                }
+            }
+        }
+    }
+}

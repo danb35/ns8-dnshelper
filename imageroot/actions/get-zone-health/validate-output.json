@@ -1,0 +1,262 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "get-zone-health output",
+    "$id": "http://nethserver.org/json-schema/task/output/dnshelper/get-zone-health",
+    "description": "get-zone-health",
+    "type": "object",
+    "required": [
+        "node_dns",
+        "ipv6",
+        "checked",
+        "interval",
+        "threshold",
+        "zones"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "node_dns": {
+            "enum": [
+                "ok",
+                "unreachable",
+                "unknown"
+            ],
+            "description": "'unreachable' when the last run could not reach DNS from the node: then no status was changed"
+        },
+        "ipv6": {
+            "type": "boolean",
+            "description": "Whether the node reached DNS over IPv6; without it, name servers' IPv6 addresses are not checked"
+        },
+        "checked": {
+            "type": [
+                "string",
+                "null"
+            ],
+            "description": "Time of the last run"
+        },
+        "interval": {
+            "type": "integer"
+        },
+        "threshold": {
+            "type": "integer"
+        },
+        "zones": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "zone",
+                    "enabled",
+                    "status",
+                    "checked",
+                    "changed",
+                    "checks",
+                    "records"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "zone": {
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "enum": [
+                            "ok",
+                            "warning",
+                            "failed",
+                            "unknown",
+                            null
+                        ]
+                    },
+                    "checked": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "changed": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "checks": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "required": [
+                                "status",
+                                "last_result",
+                                "checked",
+                                "changed",
+                                "message",
+                                "details"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                                "status": {
+                                    "enum": [
+                                        "ok",
+                                        "warning",
+                                        "failed",
+                                        "unknown",
+                                        null
+                                    ]
+                                },
+                                "last_result": {
+                                    "enum": [
+                                        "ok",
+                                        "warning",
+                                        "failed",
+                                        "unknown",
+                                        null
+                                    ]
+                                },
+                                "checked": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ],
+                                    "description": "Time of the last run that counted (ISO 8601, UTC)"
+                                },
+                                "changed": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ],
+                                    "description": "Time of the last status change"
+                                },
+                                "message": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "details": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
+                        "description": "delegation, servers, serial, dnssec"
+                    },
+                    "records": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "name",
+                                "type",
+                                "data",
+                                "status",
+                                "servers"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                                "status": {
+                                    "enum": [
+                                        "ok",
+                                        "warning",
+                                        "failed",
+                                        "unknown",
+                                        null
+                                    ]
+                                },
+                                "last_result": {
+                                    "enum": [
+                                        "ok",
+                                        "warning",
+                                        "failed",
+                                        "unknown",
+                                        null
+                                    ]
+                                },
+                                "checked": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ],
+                                    "description": "Time of the last run that counted (ISO 8601, UTC)"
+                                },
+                                "changed": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ],
+                                    "description": "Time of the last status change"
+                                },
+                                "message": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "details": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "type": {
+                                    "type": "string"
+                                },
+                                "data": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": [
+                                            "server",
+                                            "address",
+                                            "status",
+                                            "values"
+                                        ],
+                                        "properties": {
+                                            "server": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "status": {
+                                                "enum": [
+                                                    "same",
+                                                    "different",
+                                                    "error"
+                                                ]
+                                            },
+                                            "values": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "message": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                },
+                                "callers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "description": "The watching callers; administrators only"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

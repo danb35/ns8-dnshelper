@@ -38,6 +38,9 @@ const (
 	// OpRegistrableDomains reduces host names to the registrable domains that
 	// contain them (candidate zones). It needs no provider.
 	OpRegistrableDomains = "registrable-domains"
+	// OpCheckHealth runs the scheduled zone health checks (DESIGN.md, Zone
+	// health checks). It needs no provider and gets no credentials.
+	OpCheckHealth = "check-health"
 )
 
 // Modes for OpSetRecords.
@@ -108,6 +111,52 @@ type Request struct {
 	Text string `json:"text,omitempty"`
 	// Names are the host names for registrable-domains.
 	Names []string `json:"names,omitempty"`
+	// Health lists the zones to check, and their watched records, for
+	// check-health.
+	Health []HealthZone `json:"health,omitempty"`
+}
+
+// HealthZone is one zone for check-health. A watched record's Data is
+// optional: without it the servers must agree on a non-empty answer, with it
+// they must serve that value. TTL is ignored.
+type HealthZone struct {
+	Zone    string   `json:"zone"`
+	Records []Record `json:"records,omitempty"`
+}
+
+// HealthCheck is the raw result of one check of one zone in one run: ok,
+// warning, failed or unknown. Python applies the hysteresis.
+type HealthCheck struct {
+	Status  string   `json:"status"`
+	Message string   `json:"message,omitempty"`
+	Details []string `json:"details,omitempty"`
+}
+
+// RecordHealth is the raw result for one watched record.
+type RecordHealth struct {
+	Name    string        `json:"name"`
+	Type    string        `json:"type"`
+	Data    string        `json:"data,omitempty"`
+	Status  string        `json:"status"`
+	Message string        `json:"message,omitempty"`
+	Servers []ServerCheck `json:"servers"`
+}
+
+// ZoneHealth is the result for one zone: checks delegation, servers, serial
+// and dnssec, and the watched records.
+type ZoneHealth struct {
+	Zone    string                 `json:"zone"`
+	Checks  map[string]HealthCheck `json:"checks"`
+	Records []RecordHealth         `json:"records"`
+}
+
+// HealthReport is check-health's result. NodeDNS is "unreachable" when no
+// root server answered the node: then Zones is empty, since nothing it found
+// would say anything about the zones.
+type HealthReport struct {
+	NodeDNS string       `json:"node_dns"`
+	IPv6    bool         `json:"ipv6"`
+	Zones   []ZoneHealth `json:"zones"`
 }
 
 // Skipped is a record of a zone file that parse-zone left out, and why.
@@ -212,5 +261,6 @@ type Response struct {
 	// Zones is the result of list-zones: bare zone names, sorted.
 	Zones []string `json:"zones,omitempty"`
 	// Candidates is the result of registrable-domains.
-	Candidates []Candidate `json:"candidates,omitempty"`
+	Candidates []Candidate   `json:"candidates,omitempty"`
+	Health     *HealthReport `json:"health,omitempty"`
 }

@@ -1,0 +1,26 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "watch-records output",
+    "$id": "http://nethserver.org/json-schema/task/output/dnshelper/watch-records",
+    "description": "watch-records",
+    "type": "object",
+    "required": [
+        "zone",
+        "watched",
+        "enabled"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "zone": {
+            "type": "string"
+        },
+        "watched": {
+            "type": "integer",
+            "description": "Records newly watched by the caller"
+        },
+        "enabled": {
+            "type": "boolean",
+            "description": "Whether the health checks run for the zone"
+        }
+    }
+}

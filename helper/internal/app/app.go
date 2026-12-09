@@ -27,6 +27,12 @@ type Options struct {
 	Timeout time.Duration
 }
 
+// Limits of one check-health request.
+const (
+	maxHealthZones   = 1000
+	maxHealthRecords = 200
+)
+
 func fail(err error) contract.Response {
 	var ce *contract.Error
 	if !errors.As(err, &ce) {
@@ -83,6 +89,26 @@ func Run(ctx context.Context, req contract.Request, opt Options) contract.Respon
 			return fail(err)
 		}
 		return contract.Response{OK: true, Records: recs, Skipped: skipped}
+	}
+
+	// Zone health checks ask DNS servers only: no provider, no credentials.
+	if req.Op == contract.OpCheckHealth {
+		if len(req.Health) > maxHealthZones {
+			return fail(&contract.Error{Code: contract.CodeInvalidRequest, Message: "too many zones"})
+		}
+		zones := make([]contract.HealthZone, 0, len(req.Health))
+		for _, z := range req.Health {
+			name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(z.Zone)), ".")
+			if !zonelock.ValidZone(name) {
+				return fail(&contract.Error{Code: contract.CodeInvalidRequest, Message: "invalid zone name"})
+			}
+			if len(z.Records) > maxHealthRecords {
+				return fail(&contract.Error{Code: contract.CodeInvalidRequest, Message: "too many watched records in " + name})
+			}
+			zones = append(zones, contract.HealthZone{Zone: name, Records: z.Records})
+		}
+		checker := &dnsops.HealthChecker{}
+		return contract.Response{OK: true, Records: []contract.Record{}, Health: checker.Check(ctx, zones)}
 	}
 
 	def, ok := registry.Get(req.Provider)

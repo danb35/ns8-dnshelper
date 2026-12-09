@@ -1,0 +1,25 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "get-zone-health input",
+    "$id": "http://nethserver.org/json-schema/task/input/dnshelper/get-zone-health",
+    "description": "The health-check results of one zone, or of every zone the caller may read (DESIGN.md, Zone health checks)",
+    "examples": [
+        {
+            "zone": "example.com"
+        },
+        {}
+    ],
+    "type": [
+        "object",
+        "null"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "zone": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 253,
+            "description": "DNS zone, like 'example.com'"
+        }
+    }
+}

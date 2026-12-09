@@ -2,14 +2,21 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "title": "Configure dnshelper",
     "$id": "http://nethserver.org/json-schema/task/input/dnshelper/configure-module",
-    "description": "Module-wide settings: snapshot retention and the delegate modules. Keys left out keep their value; the UI may also send no payload at all.",
+    "description": "Module-wide settings: snapshot retention, the delegate modules and the zone health checks. Keys left out keep their value; the UI may also send no payload at all.",
     "examples": [
         {
             "snapshot_max_count": 50,
             "snapshot_max_age_days": 90,
             "delegates": [
                 "dnsapi1"
-            ]
+            ],
+            "health": {
+                "interval": 10,
+                "threshold": 3,
+                "zones": [
+                    "example.com"
+                ]
+            }
         }
     ],
     "type": [
@@ -36,6 +43,33 @@
                 "maxLength": 70
             },
             "description": "Module ids (like 'dnsapi1') that may add credentials and zones of their own, with the dnszoneadmin role. Empty by default"
+        },
+        "health": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Zone health checks: run every `interval` minutes on the zones listed; a status changes after `threshold` runs in a row agree. Keys left out keep their value",
+            "properties": {
+                "interval": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 1440
+                },
+                "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                },
+                "zones": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 253
+                    },
+                    "description": "Managed zones to check"
+                }
+            }
         }
     }
 }

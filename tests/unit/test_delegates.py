@@ -77,7 +77,7 @@ class DelegateTests(ActionRunner):
         self.assertEqual(cred['fields'], FIELDS)
         with as_module('dnsapi1'):
             self.assertEqual(lib.list_zones({})['zones'], [{
-                'zone': 'customer.com', 'credential': cid, 'provider': 'cloudflare', 'delegated': True,
+                'zone': 'customer.com', 'credential': cid, 'provider': 'cloudflare', 'delegated': True, 'health': None,
                 'access': 'write', 'full': True}])
             hz = lib.has_zone({'name': 'www.customer.com', 'records': [{'name': 'www.customer.com', 'type': 'A'}]})
             self.assertEqual((hz['allowed'], hz['delegated'], hz['access'], hz['full']), (True, True, 'write', True))

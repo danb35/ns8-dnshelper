@@ -145,7 +145,7 @@ class ZoneTests(Base):
         self.assertRejects(lib.add_zone, {'zone': 'example.org', 'credential': 'cnone'}, 'credential_not_found')
         lib.update_zone({'zone': 'example.com', 'credential': b})
         self.assertEqual(lib.list_zones({})['zones'],
-                         [{'zone': 'example.com', 'credential': b, 'provider': 'cloudflare', 'delegated': False,
+                         [{'zone': 'example.com', 'credential': b, 'provider': 'cloudflare', 'delegated': False, 'health': None,
                        'access': 'write', 'full': True}])
         lib.remove_zone({'zone': 'example.com'})
         self.assertRejects(lib.remove_zone, {'zone': 'example.com'}, 'zone_not_found')
@@ -159,13 +159,13 @@ class ZoneTests(Base):
         cid = self.add_cred()
         for z in ('example.com', 'sub.example.com'):
             lib.add_zone({'zone': z, 'credential': cid})
-        self.assertEqual(lib.has_zone({'name': 'mail.example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': True, 'delegated': False,
+        self.assertEqual(lib.has_zone({'name': 'mail.example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': True, 'delegated': False, 'health': None,
                                                                           'access': 'write', 'full': True})
-        self.assertEqual(lib.has_zone({'name': 'a.SUB.example.com.'}), {'managed': True, 'zone': 'sub.example.com', 'allowed': True, 'delegated': False,
+        self.assertEqual(lib.has_zone({'name': 'a.SUB.example.com.'}), {'managed': True, 'zone': 'sub.example.com', 'allowed': True, 'delegated': False, 'health': None,
                                                                             'access': 'write', 'full': True})
-        self.assertEqual(lib.has_zone({'name': 'example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': True, 'delegated': False,
+        self.assertEqual(lib.has_zone({'name': 'example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': True, 'delegated': False, 'health': None,
                                                                           'access': 'write', 'full': True})
-        self.assertEqual(lib.has_zone({'name': 'notexample.com'}), {'managed': False, 'zone': None, 'allowed': False, 'delegated': False,
+        self.assertEqual(lib.has_zone({'name': 'notexample.com'}), {'managed': False, 'zone': None, 'allowed': False, 'delegated': False, 'health': None,
                                                                         'access': 'none', 'full': False})
 
     def test_zones_file_is_private(self):
@@ -340,7 +340,7 @@ class ImportTests(Base):
 class RunTests(ActionRunner):
     def test_success_prints_json(self):
         code, out, _, agent = self.run_action('has-zone', {'name': 'x.example.com'})
-        self.assertEqual((code, json.loads(out)), (0, {'managed': False, 'zone': None, 'allowed': False, 'delegated': False,
+        self.assertEqual((code, json.loads(out)), (0, {'managed': False, 'zone': None, 'allowed': False, 'delegated': False, 'health': None,
                                                      'access': 'none', 'full': False}))
         agent.set_status.assert_not_called()
 
@@ -453,7 +453,7 @@ class PolicyTests(Base):
             self.assertRejects(lib.get_records, {'zone': 'example.com'}, 'not_permitted')
             self.assertRejects(lib.append_records, {'zone': 'example.com', 'records': [self.txt('@')]}, 'not_permitted')
             self.assertEqual(lib.list_zones({})['zones'], [])
-            self.assertEqual(lib.has_zone({'name': 'example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': False, 'delegated': False,
+            self.assertEqual(lib.has_zone({'name': 'example.com'}), {'managed': True, 'zone': 'example.com', 'allowed': False, 'delegated': False, 'health': None,
                                                                      'access': 'none', 'full': False})
         self.assertEqual(self.calls(), [])  # nothing reached the provider
 
@@ -962,7 +962,8 @@ class ModuleScriptTests(unittest.TestCase):
             self.assertNotIn(admin, arrays['reader_actions'] + arrays['writer_actions'])
         # What an API module needs (DESIGN.md, Delegated access, phase 1).
         self.assertEqual(sorted(arrays['reader_actions']),
-                         ['check-propagation', 'get-records', 'has-zone', 'list-owners', 'list-providers', 'list-zones'])
+                         ['check-propagation', 'get-records', 'get-zone-health', 'has-zone', 'list-owners',
+                          'list-providers', 'list-zones', 'unwatch-records', 'watch-records'])
         self.assertIn('apply-changes', arrays['writer_actions'])
         self.assertIn('roles/dnsreader', text)
         self.assertIn('roles/dnswriter" "${reader_actions[@]}" "${writer_actions[@]}"', text)

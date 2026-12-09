@@ -203,12 +203,12 @@ def _helper_path():
         os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'dnshelper')
 
 
-def call_helper(request):
+def call_helper(request, timeout=120):
     """Run the Go helper and return its response; raise on failure."""
-    return _helper_result(_helper_response(request))
+    return _helper_result(_helper_response(request, timeout))
 
 
-def _helper_response(request):
+def _helper_response(request, timeout=120):
     """Run the Go helper. Credentials go on stdin only, never argv or env.
 
     Returns the parsed response, successful or not."""
@@ -217,8 +217,8 @@ def _helper_response(request):
     cache_dir = os.path.join(_state_dir(), 'cache')
     try:
         p = subprocess.run(
-            [_helper_path(), '-lock-dir', lock_dir, '-cache-dir', cache_dir, '-timeout', '120s'],
-            input=json.dumps(request), capture_output=True, text=True, timeout=150)
+            [_helper_path(), '-lock-dir', lock_dir, '-cache-dir', cache_dir, '-timeout', '%ds' % timeout],
+            input=json.dumps(request), capture_output=True, text=True, timeout=timeout + 30)
         resp = json.loads(p.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         # Say nothing about the cause: the request holds credentials.
@@ -588,6 +588,7 @@ def remove_zone(data):
         _save_zones(zones)
         remove_snapshots(zone)
         remove_owners(zone)
+        remove_health(zone)
     return {}
 
 
@@ -615,7 +616,8 @@ def get_configuration(data):
     owner = {c['id']: c['managed_by'] for c in creds}
     delegate = {c['id']: c['delegated_to'] for c in creds}
     zones = [{'zone': z, 'credential': v['credential'], 'managed_by': owner.get(v['credential'], ''),
-              'delegated_to': delegate.get(v['credential'], ''), 'snapshots': len(_snapshot_ids(z))}
+              'delegated_to': delegate.get(v['credential'], ''), 'snapshots': len(_snapshot_ids(z)),
+              'health': _zone_health_status(z)}
              for z, v in sorted(_load_zones().items())]
     return {'credentials': creds, 'zones': zones, 'settings': load_settings()}
 
@@ -628,7 +630,7 @@ def list_zones(data):
             continue
         cred = _read_json(_cred_path(v['credential']), None)
         entry = {'zone': z, 'credential': v['credential'], 'provider': cred['provider'] if cred else None,
-                 'delegated': _owned(cred)}
+                 'delegated': _owned(cred), 'health': _zone_health_status(z)}
         entry.update(_zone_access(z))
         out.append(entry)
     return {'zones': out}
@@ -641,7 +643,8 @@ def has_zone(data):
         if (name == z or name.endswith('.' + z)) and (best is None or len(z) > len(best)):
             best = z
     allowed = best is not None and (not _restricted() or bool(_rules_for(best)))
-    out = {'managed': best is not None, 'zone': best, 'allowed': allowed, 'delegated': _owns_zone(best)}
+    out = {'managed': best is not None, 'zone': best, 'allowed': allowed, 'delegated': _owns_zone(best),
+           'health': _zone_health_status(best) if allowed else None}
     out.update(_zone_access(best) if best is not None else {'access': 'none', 'full': False})
     if 'records' in data:
         out['records'] = [_record_access(best, r) for r in data['records']]
@@ -834,6 +837,7 @@ def load_settings():
     stored = _read_json(_settings_path(), {})
     out = dict(DEFAULT_SETTINGS)
     out['delegates'] = []
+    out['health'] = _health_settings(stored.get('health') if isinstance(stored, dict) else None)
     if isinstance(stored, dict):
         for k in DEFAULT_SETTINGS:
             v = stored.get(k)
@@ -872,9 +876,13 @@ def configure_module(data):
                 settings[k] = data[k]
         if 'delegates' in data:
             settings['delegates'] = _normalize_delegates(data['delegates'])
+        if 'health' in data:
+            settings['health'] = _normalize_health(data['health'], settings['health'], _load_zones())
         _write_private(_settings_path(), settings)
     for zone in _snapshot_zones():
         prune_snapshots(zone, managed=zone in _load_zones())
+    if 'health' in data:
+        apply_health_timer()
     return {}
 
 
@@ -1285,6 +1293,426 @@ def check_propagation(data):
             'servers_from': resp.get('servers_from', ''), 'servers': resp.get('servers') or []}
 
 
+# ---------------------------------------------------------------- zone health checks
+
+# Scheduled checks of the zones the administrator chose (DESIGN.md, Zone health
+# checks): the Go helper asks the DNS servers and reports what it saw in this
+# run; here a status changes only after `threshold` runs in a row agree.
+# state/health.json (not backed up) keeps the statuses; state/watches/<zone>.json
+# (backed up) the records modules asked to watch.
+
+HEALTH_DEFAULTS = {'interval': 10, 'threshold': 3, 'zones': []}
+HEALTH_LIMITS = {'interval': (5, 1440), 'threshold': (1, 10)}
+HEALTH_STATUSES = ('ok', 'unknown', 'warning', 'failed')  # from best to worst
+HEALTH_CHECKS = ('delegation', 'servers', 'serial', 'dnssec')
+HEALTH_EVENT = 'dnshelper-zone-health-changed'
+HEALTH_TIMER = 'dnshelper-health.timer'
+HEALTH_HELPER_TIMEOUT = 300
+MAX_WATCHES = 200
+WATCH_NAME_RE = re.compile(r'^(@|[a-z0-9_*]([a-z0-9._-]*[a-z0-9_])?)$')
+WATCH_TYPE_RE = re.compile(r'^[A-Z0-9]{1,10}$')
+
+
+def _health_settings(stored):
+    """The health setting, with defaults for what is missing or invalid."""
+    out = {'interval': HEALTH_DEFAULTS['interval'], 'threshold': HEALTH_DEFAULTS['threshold'], 'zones': []}
+    if isinstance(stored, dict):
+        for k, (lo, hi) in HEALTH_LIMITS.items():
+            v = stored.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+                out[k] = v
+        if isinstance(stored.get('zones'), list):
+            out['zones'] = sorted({z for z in stored['zones'] if isinstance(z, str) and ZONE_RE.match(z)})
+    return out
+
+
+def _normalize_health(data, current, zones):
+    """configure-module's health input: keys left out keep their value."""
+    out = dict(current)
+    for k, (lo, hi) in HEALTH_LIMITS.items():
+        if k in data:
+            v = data[k]
+            if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+                raise ActionError('health.' + k, 'out_of_range', str(v))
+            out[k] = v
+    if 'zones' in data:
+        wanted = set()
+        for z in data['zones']:
+            name = normalize_zone(z)
+            if name not in zones:
+                raise ActionError('health.zones', 'zone_not_found', name)
+            wanted.add(name)
+        out['zones'] = sorted(wanted)
+    return out
+
+
+def _systemctl(*args):
+    return subprocess.run(['systemctl', '--user'] + list(args), capture_output=True, text=True)
+
+
+def apply_health_timer():
+    """Run the timer only while some zone is checked. Never raises: settings are
+    saved already, and the next configure, update or restore tries again."""
+    on = bool(load_settings()['health']['zones'])
+    try:
+        p = _systemctl('enable' if on else 'disable', '--now', HEALTH_TIMER)
+        if p.returncode != 0:
+            raise OSError(p.stderr.strip()[:200])
+    except OSError as e:
+        print('<4>dnshelper: cannot %s %s: %s' % ('start' if on else 'stop', HEALTH_TIMER, e), file=sys.stderr)
+
+
+def _health_path():
+    return os.path.join(_state_dir(), 'health.json')
+
+
+def _watches_root():
+    return os.path.join(_state_dir(), 'watches')
+
+
+def _watches_path(zone):
+    return os.path.join(_watches_root(), zone + '.json')
+
+
+def _load_health():
+    data = _read_json_or_none(_health_path())
+    if not isinstance(data, dict) or not isinstance(data.get('zones'), dict):
+        data = {'zones': {}}
+    return data
+
+
+def _worst(statuses):
+    """The worst status that has a result. 'unknown' only when nothing has one
+    yet, so a check still waiting for its first agreed runs (a record a module
+    just asked to watch) does not move a zone that is ok."""
+    known = [s for s in statuses if s in HEALTH_STATUSES and s != 'unknown']
+    return max(known, key=HEALTH_STATUSES.index) if known else 'unknown'
+
+
+def _zone_health_status(zone, health=None):
+    """The zone's status for has-zone, list-zones and get-configuration: None
+    when the zone is not checked, 'unknown' until enough runs agreed."""
+    if zone is None or zone not in load_settings()['health']['zones']:
+        return None
+    entry = (health or _load_health())['zones'].get(zone)
+    return entry.get('status', 'unknown') if isinstance(entry, dict) else 'unknown'
+
+
+def _watch_key(r):
+    return '|'.join(_rec_key({'name': r['name'], 'type': r['type'], 'data': r.get('data', '')}))
+
+
+def load_watches(zone):
+    data = _read_json_or_none(_watches_path(zone))
+    recs = data.get('records') if isinstance(data, dict) else None
+    if not isinstance(recs, dict):
+        return {}
+    out = {}
+    for k, e in recs.items():
+        if isinstance(e, dict) and isinstance(e.get('callers'), list) and e.get('name') and e.get('type'):
+            out[k] = {'name': e['name'], 'type': e['type'], 'data': e.get('data', ''),
+                      'callers': [c for c in e['callers'] if isinstance(c, str)]}
+    return out
+
+
+def _watch_records_input(data):
+    out = []
+    for r in data['records']:
+        name = r['name'].strip().lower().rstrip('.') or '@'
+        if name.endswith('.' + data['zone']) or name == data['zone']:
+            raise ActionError('records', 'invalid_name', r['name'], 'give names relative to the zone, "@" for the apex')
+        rtype = r['type'].strip().upper()
+        if not WATCH_NAME_RE.match(name):
+            raise ActionError('records', 'invalid_name', r['name'])
+        if not WATCH_TYPE_RE.match(rtype) or rtype in ('SOA', 'ANY', 'AXFR', 'IXFR'):
+            raise ActionError('records', 'invalid_type', r['type'])
+        out.append({'name': name, 'type': rtype, 'data': (r.get('data') or '').strip()})
+    return out
+
+
+def _watchable_zone(data):
+    zone = normalize_zone(data['zone'])
+    if zone not in _load_zones() or (_restricted() and not _rules_for(zone)):
+        raise ActionError('zone', 'not_permitted' if _restricted() else 'zone_not_found', zone)
+    data['zone'] = zone
+    return zone
+
+
+def watch_records(data):
+    """A module asks dnshelper to check records on the health timer. It may watch
+    only what its rules let it read. Checks run only in zones the administrator
+    turned them on for (get-zone-health says enabled: false otherwise)."""
+    zone = _watchable_zone(data)
+    recs = _watch_records_input(data)
+    if _restricted():
+        rules = _rules_for(zone)
+        for r in recs:
+            if not _may(rules, r['name'], r['type'], write=False):
+                what = '%s %s' % (r['name'], r['type'])
+                raise ActionError('records', 'not_permitted', what,
+                                  'the policy does not let this module read %s in %s' % (what, zone))
+    who = caller() or 'admin'
+    with _SnapshotLock():
+        watches = load_watches(zone)
+        added = 0
+        for r in recs:
+            e = watches.setdefault(_watch_key(r), dict(r, callers=[]))
+            if who not in e['callers']:
+                e['callers'].append(who)
+                added += 1
+        if len(watches) > MAX_WATCHES:
+            raise ActionError('records', 'too_many_watches', zone, 'at most %d watched records per zone' % MAX_WATCHES)
+        _write_private(_watches_path(zone), {'records': watches})
+    return {'zone': zone, 'watched': added, 'enabled': zone in load_settings()['health']['zones']}
+
+
+def unwatch_records(data):
+    """Stop watching records: the caller's own watches only."""
+    zone = _watchable_zone(data)
+    recs = _watch_records_input(data)
+    who = caller() or 'admin'
+    removed = 0
+    with _SnapshotLock():
+        watches = load_watches(zone)
+        for r in recs:
+            e = watches.get(_watch_key(r))
+            if e and who in e['callers']:
+                e['callers'].remove(who)
+                removed += 1
+                if not e['callers']:
+                    del watches[_watch_key(r)]
+        if removed:
+            _write_private(_watches_path(zone), {'records': watches})
+    return {'zone': zone, 'unwatched': removed}
+
+
+def forget_watcher(module_id):
+    """A module was removed: drop its watches. Returns the zones changed."""
+    who = 'module/' + module_id
+    changed = []
+    try:
+        names = os.listdir(_watches_root())
+    except FileNotFoundError:
+        return changed
+    with _SnapshotLock():
+        for fn in sorted(names):
+            zone = fn[:-len('.json')] if fn.endswith('.json') else ''
+            if not ZONE_RE.match(zone):
+                continue
+            watches = load_watches(zone)
+            hit = False
+            for k in list(watches):
+                if who in watches[k]['callers']:
+                    watches[k]['callers'].remove(who)
+                    hit = True
+                    if not watches[k]['callers']:
+                        del watches[k]
+            if hit:
+                _write_private(_watches_path(zone), {'records': watches})
+                changed.append(zone)
+    return changed
+
+
+def remove_health(zone):
+    """remove-zone: the zone's watches and health go with it, and it leaves the
+    checked zones."""
+    try:
+        os.unlink(_watches_path(zone))
+    except FileNotFoundError:
+        pass
+    settings = load_settings()
+    if zone in settings['health']['zones']:
+        settings['health']['zones'].remove(zone)
+        _write_private(_settings_path(), settings)
+        apply_health_timer()
+
+
+def _advance(entry, raw, now, threshold):
+    """Hysteresis: the status moves to the raw result only after `threshold`
+    runs in a row gave it. Returns True when the status changed."""
+    status = raw.get('status') if raw.get('status') in HEALTH_STATUSES else 'unknown'
+    entry.setdefault('status', 'unknown')
+    entry.setdefault('changed', None)
+    entry['last_result'] = status
+    entry['message'] = raw.get('message', '')
+    entry['details'] = raw.get('details') or []
+    entry['checked'] = now
+    if status == entry['status']:
+        entry.pop('pending', None)
+        return False
+    pending = entry.get('pending')
+    if isinstance(pending, dict) and pending.get('status') == status:
+        pending['count'] = pending.get('count', 0) + 1
+    else:
+        pending = entry['pending'] = {'status': status, 'count': 1}
+    if pending['count'] >= threshold:
+        entry['status'], entry['changed'] = status, now
+        entry.pop('pending', None)
+        return True
+    return False
+
+
+class _HealthLock:
+    """One health run at a time; a run that finds the lock taken skips."""
+
+    def __enter__(self):
+        os.makedirs(_state_dir(), exist_ok=True)
+        self.f = open(os.path.join(_state_dir(), 'health.lock'), 'w')
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.f.close()
+            return None
+        return self
+
+    def __exit__(self, *exc):
+        if not self.f.closed:
+            self.f.close()
+
+
+def _publish_health(agent, zone, status, previous):
+    try:
+        agent.redis_connect(privileged=True).publish(
+            '%s/event/%s' % (os.environ['AGENT_ID'], HEALTH_EVENT),
+            json.dumps({'zone': zone, 'status': status, 'previous': previous}))
+    except Exception:
+        _log('SD_WARNING', 'cannot publish %s for %s' % (HEALTH_EVENT, zone))
+
+
+def run_health_check(agent=None, force=False):
+    """One run of the health timer. Returns the state written, or None when no
+    run was due (or another is in progress)."""
+    agent = agent or _agent()
+    settings = load_settings()['health']
+    managed = _load_zones()
+    zones = [z for z in settings['zones'] if z in managed]
+    with _HealthLock() as lock:
+        if lock is None:
+            return None
+        state = _load_health()
+        now_dt = _now()
+        now = now_dt.isoformat()
+        last = state.get('last_run')
+        if not force and isinstance(last, str):
+            try:
+                due = datetime.datetime.fromisoformat(last) + datetime.timedelta(minutes=settings['interval'], seconds=-30)
+                if now_dt < due:
+                    return None
+            except ValueError:
+                pass
+        state['last_run'] = now
+        state['zones'] = {z: e for z, e in state['zones'].items() if z in zones and isinstance(e, dict)}
+        if not zones:
+            _write_private(_health_path(), state)
+            return state
+        watched = {z: sorted(load_watches(z).values(), key=lambda r: (r['name'], r['type'], r['data'])) for z in zones}
+        req = {'op': 'check-health', 'health': [
+            {'zone': z, 'records': [{'name': r['name'], 'type': r['type'], 'ttl': 0, 'data': r['data']}
+                                    for r in watched[z]]} for z in zones]}
+        try:
+            report = call_helper(req, timeout=HEALTH_HELPER_TIMEOUT)['health']
+        except (HelperFailure, ActionError, KeyError) as e:
+            _log('SD_ERR', 'health check failed: %s' % e)
+            return None
+        results = {r['zone']: r for r in report.get('zones') or []}
+        node_down = report.get('node_dns') != 'ok' or (
+            len(zones) >= 2 and all(results.get(z, {}).get('checks', {}).get('servers', {}).get('status') == 'failed'
+                                    for z in zones))
+        if node_down:
+            if state.get('node_dns') != 'unreachable':
+                _log('SD_WARNING', 'health check: this node cannot reach DNS; no zone status was changed')
+            state['node_dns'] = 'unreachable'
+            _write_private(_health_path(), state)
+            return state
+        if state.get('node_dns') == 'unreachable':
+            _log('SD_INFO', 'health check: this node reaches DNS again')
+        state['node_dns'], state['ipv6'] = 'ok', bool(report.get('ipv6'))
+        events = []
+        for z in zones:
+            res = results.get(z)
+            if not res:
+                continue
+            entry = state['zones'].setdefault(z, {'status': 'unknown', 'changed': None, 'checks': {}, 'records': {}})
+            entry.setdefault('checks', {})
+            old_records = entry.get('records') if isinstance(entry.get('records'), dict) else {}
+            entry['records'] = {}
+            changes = []
+            for name in HEALTH_CHECKS:
+                c = entry['checks'].setdefault(name, {})
+                if _advance(c, res['checks'].get(name, {}), now, settings['threshold']):
+                    changes.append('%s %s' % (name, c['status']))
+            for w, r in zip(watched[z], res.get('records') or []):
+                k = _watch_key(w)
+                c = old_records.get(k) if isinstance(old_records.get(k), dict) else {}
+                c.update({'name': w['name'], 'type': w['type'], 'data': w['data']})
+                if _advance(c, r, now, settings['threshold']):
+                    changes.append('%s %s %s' % (w['name'], w['type'], c['status']))
+                c['servers'] = r.get('servers') or []
+                entry['records'][k] = c
+            statuses = [c['status'] for c in entry['checks'].values()]
+            statuses += [c['status'] for c in entry['records'].values()]
+            previous = entry.get('status', 'unknown')
+            entry['status'] = _worst(statuses)
+            entry['checked'] = now
+            if entry['status'] != previous:
+                entry['changed'] = now
+                events.append((z, entry['status'], previous))
+                _log('SD_WARNING' if entry['status'] in ('warning', 'failed') else 'SD_INFO',
+                     'health of %s: %s -> %s (%s)' % (z, previous, entry['status'], ', '.join(changes) or 'watched records changed'))
+        _write_private(_health_path(), state)
+    for z, status, previous in events:
+        _publish_health(agent, z, status, previous)
+    return state
+
+
+def _health_view(entry):
+    out = {k: entry.get(k) for k in ('status', 'last_result', 'checked', 'changed', 'message')}
+    out['details'] = entry.get('details') or []
+    return out
+
+
+def get_zone_health(data):
+    """The health of the zones the caller may read: per check, and the watched
+    records (a module sees the ones it watches; administrators see all)."""
+    zones = _load_zones()
+    if data.get('zone'):
+        wanted = [normalize_zone(data['zone'])]
+        if wanted[0] not in zones or (_restricted() and not _rules_for(wanted[0])):
+            raise ActionError('zone', 'not_permitted' if _restricted() else 'zone_not_found', wanted[0])
+    else:
+        wanted = [z for z in sorted(zones) if not _restricted() or _rules_for(z)]
+    settings = load_settings()['health']
+    health = _load_health()
+    who = caller() or 'admin'
+    out = []
+    for z in wanted:
+        enabled = z in settings['zones']
+        entry = health['zones'].get(z) if enabled else None
+        entry = entry if isinstance(entry, dict) else {}
+        checks = {n: _health_view(c) for n, c in (entry.get('checks') or {}).items() if isinstance(c, dict)}
+        results = entry.get('records') if isinstance(entry.get('records'), dict) else {}
+        records = []
+        for k, w in sorted(load_watches(z).items()):
+            if _restricted() and who not in w['callers']:
+                continue
+            r = {'name': w['name'], 'type': w['type'], 'data': w['data']}
+            res = results.get(k) if enabled else None
+            r.update(_health_view(res) if isinstance(res, dict) else
+                     {'status': 'unknown' if enabled else None, 'last_result': None, 'checked': None,
+                      'changed': None, 'message': '', 'details': []})
+            r['servers'] = res.get('servers', []) if isinstance(res, dict) else []
+            if not _restricted():
+                r['callers'] = w['callers']
+            records.append(r)
+        out.append({'zone': z, 'enabled': enabled,
+                    'status': entry.get('status', 'unknown') if enabled else None,
+                    'checked': entry.get('checked'), 'changed': entry.get('changed'),
+                    'checks': checks, 'records': records})
+    return {'node_dns': health.get('node_dns', 'unknown'), 'ipv6': bool(health.get('ipv6')),
+            'checked': health.get('last_run'), 'interval': settings['interval'],
+            'threshold': settings['threshold'], 'zones': out}
+
+
 # ---------------------------------------------------------------- zone files
 
 def export_zone(data):
@@ -1598,6 +2026,9 @@ HANDLERS = {
     'check-propagation': check_propagation,
     'import-zone': import_zone,
     'sync-powerdns': sync_powerdns,
+    'get-zone-health': get_zone_health,
+    'watch-records': watch_records,
+    'unwatch-records': unwatch_records,
 }
 
 
@@ -1625,6 +2056,7 @@ def ensure_state():
             _write_private(_settings_path(), dict(DEFAULT_SETTINGS))
         os.makedirs(_snapshots_root(), mode=0o700, exist_ok=True)
         os.makedirs(_owners_root(), mode=0o700, exist_ok=True)
+        os.makedirs(_watches_root(), mode=0o700, exist_ok=True)
 
 
 def _parse(path, kind):
@@ -1722,6 +2154,7 @@ def check_restored_state(module_exists=None):
             os.chmod(_settings_path(), 0o600)
     snapshots = _check_restored_snapshots(warnings)
     _check_restored_owners(warnings)
+    _check_restored_watches(warnings, module_exists)
 
     summary = {'zones': len(zones), 'credentials': len(creds), 'rules': len(rules), 'snapshots': snapshots}
     return summary, warnings
@@ -1752,6 +2185,32 @@ def _check_restored_owners(warnings):
             os.unlink(path)
             continue
         os.chmod(path, 0o600)
+
+
+def _check_restored_watches(warnings, module_exists=None):
+    """Watched records: a bad file is dropped, like the owner index. A watcher
+    that does not exist here (a consumer restored under a new id) is reported;
+    its module-removed, or the consumer's next watch-records, sorts it out."""
+    root = _watches_root()
+    if not os.path.isdir(root):
+        return
+    os.chmod(root, 0o700)
+    for fn in sorted(os.listdir(root)):
+        path = os.path.join(root, fn)
+        if fn.endswith('.tmp'):
+            os.unlink(path)
+            continue
+        data = _read_json_or_none(path) if fn.endswith('.json') and ZONE_RE.match(fn[:-len('.json')]) else None
+        if not (isinstance(data, dict) and isinstance(data.get('records'), dict)):
+            warnings.append('removing unreadable watched records file watches/%s' % fn)
+            os.unlink(path)
+            continue
+        os.chmod(path, 0o600)
+        if module_exists:
+            for who in sorted({c for e in load_watches(fn[:-len('.json')]).values() for c in e['callers']}):
+                if who.startswith('module/') and module_exists(who[len('module/'):]) is False:
+                    warnings.append('records in %s are watched by %s, which does not exist here'
+                                    % (fn[:-len('.json')], who))
 
 
 def _check_restored_snapshots(warnings):
@@ -1790,7 +2249,7 @@ def _check_restored_snapshots(warnings):
 MUTATING = {'add-credential', 'update-credential', 'remove-credential', 'take-over-credential',
             'add-zone', 'update-zone', 'remove-zone', 'set-policy', 'append-records', 'set-records', 'delete-records',
             'apply-changes', 'configure-module', 'create-snapshot', 'delete-snapshot',
-            'release-records'}
+            'release-records', 'watch-records', 'unwatch-records'}
 # Actions after which listeners must look at the zones again: the set of zones,
 # or what a module may do in them, changed.
 ZONE_ACTIONS = {'add-zone', 'update-zone', 'remove-zone', 'take-over-credential'}

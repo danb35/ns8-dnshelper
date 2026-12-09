@@ -11,6 +11,7 @@ Environment: DNSHELPER_REAL_BIN=<built helper> shows the real provider list;
 CORE_CSS=<core UI dist/css/core.css> gives the shell's styling.
 """
 import json
+from unittest import mock
 import os
 import shutil
 import sys
@@ -198,6 +199,21 @@ class Handler(BaseHTTPRequestHandler):
             # what events/module-removed/20orphan_records does when the core removes a module
             module = (parse_qs(urlparse(self.path).query).get('module') or [''])[0]
             return self.send(200, {'orphaned': lib.forget_module(module)})
+        if self.path.startswith('/dev/health-check'):
+            # one run of the health timer, now (real DNS, through the real binary);
+            # ?watch=mail1 first makes that module watch the apex MX of every checked zone
+            q = parse_qs(urlparse(self.path).query)
+            with LOCK:
+                for module in q.get('watch') or []:
+                    os.environ['AGENT_TASK_USER'] = 'module/' + module
+                    try:
+                        for zone in lib.load_settings()['health']['zones']:
+                            with mock.patch.object(lib, '_restricted', return_value=False):
+                                lib.watch_records({'zone': zone, 'records': [{'name': '@', 'type': 'MX'}]})
+                    finally:
+                        os.environ['AGENT_TASK_USER'] = 'admin'
+                state = lib.run_health_check(FakeAgent(), force=True)
+            return self.send(200, {'ran': state is not None})
         if self.path.startswith('/dev/delegate'):
             # a delegate module (dnsapi1) adding a credential and a zone of its own through its API
             q = parse_qs(urlparse(self.path).query)

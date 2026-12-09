@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 dnshelper contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Run by dnshelper-health.timer every minute: checks the zones when a run is
+# due (DESIGN.md, Zone health checks). "--now" runs at once.
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pypkg'))
+import agent
+import dnshelper_lib
+
+dnshelper_lib.run_health_check(agent, force='--now' in sys.argv[1:])

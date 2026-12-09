@@ -48,6 +48,16 @@
                     "delegated": {
                         "type": "boolean",
                         "description": "Whether the zone is the calling module's own: it added it as a delegate, with a credential of its own. Always false for administrators"
+                    },
+                    "health": {
+                        "enum": [
+                            "ok",
+                            "warning",
+                            "failed",
+                            "unknown",
+                            null
+                        ],
+                        "description": "The zone's health-check status, or null when the zone is not checked (DESIGN.md, Zone health checks). 'unknown' until enough runs agreed"
                     }
                 }
             }

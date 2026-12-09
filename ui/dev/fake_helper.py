@@ -5,7 +5,7 @@ The fake DNS host keeps its records in fake-dns.json next to the module state, s
 adding and deleting records through the UI shows up in the next listing.
 
 Provider-independent operations (list-providers, registrable-domains,
-parse-zone, and export-zone of given records) are forwarded to the real binary
+parse-zone, check-health, and export-zone of given records) are forwarded to the real binary
 when DNSHELPER_REAL_BIN is set, so the UI shows the real provider list and real
 zone files. Everything that would need a DNS host is faked: a token
 containing "bad" is rejected, "readonly" gives a host that cannot replace
@@ -28,7 +28,7 @@ def forward(r):
     sys.exit(p.returncode)
 
 
-if real and (op in ('list-providers', 'registrable-domains', 'parse-zone')
+if real and (op in ('list-providers', 'registrable-domains', 'parse-zone', 'check-health')
              or (op == 'export-zone' and req.get('records') is not None)):
     forward(req)
 
