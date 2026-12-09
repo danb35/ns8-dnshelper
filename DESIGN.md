@@ -877,6 +877,141 @@ Not tried on a node: a restore with delegated credentials (unit tests only).
 
 Not designed further until phase 2 is in use.
 
+## Zone health checks (draft)
+
+Status: design only (issue #143). Origin: forum topic 28774, posts 45 and 47 (2026-12). The first
+consumer is a kumoMTA module that wants to stop sending mail through a domain whose DNS is broken.
+Other modules will act on what dnshelper reports, so the status model matters more than the checks.
+
+### What is checked
+
+Each check gets its own status. Every query goes from the node to the zone's servers and to the
+parent zone's servers, without recursion, as `check-propagation` does today
+(`helper/internal/dnsops/propagation.go`: at most 8 servers, 4 addresses each, UDP with TCP on
+truncation, 4 s timeout). **The checks never call the DNS host's API.** Several hosts limit requests
+(Vercel 50 a minute, Core-Networks logins, Vultr is slow), and a timer that read every zone from its
+host every few minutes would use up the limit that consumers' writes need. `check-propagation` keeps
+comparing with the DNS host, on demand.
+
+| Check | `failed` | `warning` |
+|---|---|---|
+| `delegation`: walk down from the root servers to the parent zone and read its referral (NS and glue) | no delegation, or no server in it answers for the zone | the parent's NS set differs from the zone's own apex NS |
+| `servers`: each delegated server answers SOA authoritatively | none does | some do not |
+| `serial`: SOA serials across the servers | never | they differ (a secondary lags) |
+| `dnssec`: DS at the parent against DNSKEY at the servers | a DS matches no DNSKEY (validating resolvers then refuse the whole zone) | never |
+| `records`: each watched record (below) | absent at every server, or, with an expected value, different from it at every server | servers disagree, or some lack it |
+
+An unsigned zone has `dnssec` `ok` with `"signed": false`; dnshelper only reports, it does not
+manage DNSSEC. The walk from the root replaces the node's resolver used today: that usually gives
+the zone's own NS records, not the parent's, so it would miss a broken delegation.
+
+### Status model
+
+- Values: `ok`, `warning`, `failed`, `unknown`. Per check, and per zone as the worst of its checks.
+  `unknown` only when no check has a result yet, or the node could not reach DNS (below).
+- **Hysteresis.** A check's status changes only after `threshold` runs in a row (default 3) agree
+  on the new value. The raw result of the last run is reported as well (`last_result`), so the UI
+  can show "failing for 2 of 3 checks" without the status moving yet.
+- **The node's own connectivity.** Each run first asks a few root servers for `. NS`. If none
+  answers, the run records nothing and every zone keeps its status, with `node_dns: "unreachable"`
+  in the output and a warning in the log. Also, when every checked zone's `servers` check fails in
+  the same run, the run is treated the same way (if everything fails at once, suspect the node).
+  A consumer should never treat `unknown` as `failed`.
+- Each zone records `checked` (time of the last run that counted) and `changed` (time of its last
+  status change), per check and for the zone.
+- The consumer decides what is fatal: the output names every check, so a mail module can stop
+  only on `delegation`, `servers`, `dnssec` or a watched MX, and ignore a lagging serial.
+
+### Which zones are checked
+
+Opt-in per zone, by the administrator (Settings page, or a switch on the Zones page): the setting
+`health` in `settings.json`, `{"interval": 10, "threshold": 3, "zones": ["example.com"]}`. Not all
+zones by default: an adopted ns8-powerdns zone that is only used inside the network has no public
+delegation and would fail forever.
+
+Decision (2026-12-09): the interval and the threshold are settings for the whole module
+(`configure-module`, Settings page), defaults 10 minutes and 3 runs, so a broken zone is reported
+after about 30 minutes. Interval 5-1440 minutes, threshold 1-10 runs; the page shows the time to a
+reported change (interval × threshold). Not per zone for now.
+
+### Watched records
+
+A module registers names and types to watch in a zone, for example its MX, SPF, DKIM and DMARC,
+with an optional expected value. These matter more for mail than the zone-wide checks.
+
+- Actions `watch-records` and `unwatch-records`, input `{zone, records: [{name, type, data?}]}`.
+  A module may watch only what its policy rules let it read, as for `check-propagation`.
+- `state/watches/<zone>.json`: per record, the modules that watch it. Like the owner index, a
+  `module-removed` drops the module from it; a record no module watches any more is dropped.
+- Without `data`, the check wants the same non-empty answer from every server; with it, that
+  value (compared with the normalization used everywhere else: host names without case or final
+  dot, TXT as one string).
+- Watches of a zone whose health checks are off are kept but not run; the read action says so
+  (`enabled: false`) so a consumer can tell the administrator.
+- Decision (2026-12-09): turning checks on for a zone is the administrator's decision only. A
+  module's `watch-records` does not turn them on. Open to change if consumers need it, for
+  example a module allowed to turn on checks for zones it may write.
+
+### Actions and event
+
+- `get-zone-health`, input `{zone?}` (all zones the caller may read when left out), in `dnsreader`
+  and `dnswriter`, limited by the policy table like the other read actions. Output per zone:
+  `{zone, enabled, status, checked, changed, checks: {<check>: {status, last_result, checked,
+  changed, message, details}}, records: [...]}`, plus `node_dns`. Modules see the watched records
+  they registered; administrators see all.
+- `has-zone` and `list-zones` add `health` (the zone's status, or `null` when not checked), so a
+  consumer that already calls them needs no second call for the common case.
+- Event **`dnshelper-zone-health-changed`** on `module/<id>/event/`, payload
+  `{"zone", "status", "previous"}`, when a zone's status changes (after hysteresis). Minimal as the
+  NS8 convention asks (verified in the ns8-core developer manual, Events: past tense, a JSON
+  parameter with the minimal required information); the consumer then calls `get-zone-health`.
+  The `dnshelper-` prefix keeps it apart from other modules' events, since agents receive
+  `*/event/*`. Changes of a single check without a change of the zone's status publish nothing.
+
+### Running it
+
+- dnshelper's first periodic component: `dnshelper-health.timer` and `dnshelper-health.service`
+  in `imageroot/systemd/user/`, a oneshot running `runagent health-check`. `configure-module`
+  enables the timer when at least one zone is checked, sets `OnUnitActiveSec` from the interval
+  (a drop-in), and disables it otherwise. ns8-powerdns's reconcile timer is the precedent.
+- The Go helper gets an operation `check-health`: zones, watched records and the previous
+  counters in, results out. It needs no credentials and gets none. Zones run a few at a time;
+  referrals for a shared parent are cached within a run.
+- `state/health.json` holds the statuses and counters, written atomically under its own flock, so
+  a run that takes longer than the interval does not overlap the next.
+- Audit: a status change writes a log line (zone, check, old and new status), not every run.
+
+### Backup and restore
+
+- `state/health.json` is **not** backed up: results go stale and the next runs rebuild them.
+  After a restore or clone, every zone is `unknown` until `threshold` runs have agreed.
+- `state/watches` **is** backed up, like the owner index: it is what consumers asked for. A
+  consumer restored under a new module id registers its watches again; the old id's are dropped by
+  its `module-removed`, or stay until then.
+- The `health` setting is in `settings.json`, already backed up. The restore steps enable the timer
+  again when it lists zones.
+
+### UI
+
+- Zones page: a status tag per checked zone, with the failing check in its tooltip; a switch per
+  zone to check it.
+- Status page: a notification when a zone is `failed`; the node's DNS reachability.
+- Settings page: interval and threshold.
+- Records page: watched records are tagged with the modules that watch them, as owners are.
+
+### Out of scope
+
+- Open AXFR. From the node it gives false alarms (an adopted ns8-powerdns zone may allow
+  transfers to the node), probing other DNS hosts with AXFR on a timer is questionable, and it
+  says nothing about whether mail is delivered.
+- Comparing with the DNS host on the timer (see above), and mail-specific checks beyond the
+  records a module watches (SPF syntax, DKIM key validity): the consumer knows its records best.
+
+### Open questions
+
+- Only one dnshelper instance per node, but a cluster may have several, each checking its own
+  zones. Nothing needs to be shared; noted so it is a decision.
+
 ## Future improvements
 
 - More DNS hosts
