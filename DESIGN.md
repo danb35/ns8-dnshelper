@@ -943,6 +943,9 @@ with an optional expected value. These matter more for mail than the zone-wide c
   dot, TXT as one string).
 - Watches of a zone whose health checks are off are kept but not run; the read action says so
   (`enabled: false`) so a consumer can tell the administrator.
+- Decision (2026-12-09): turning checks on for a zone is the administrator's decision only. A
+  module's `watch-records` does not turn them on. Open to change if consumers need it, for
+  example a module allowed to turn on checks for zones it may write.
 
 ### Actions and event
 
@@ -1001,8 +1004,6 @@ with an optional expected value. These matter more for mail than the zone-wide c
 
 ### Open questions
 
-- Should a module's `watch-records` turn checks on for that zone, or is that always the
-  administrator's decision? Draft: the administrator's, with `enabled: false` reported.
 - Default interval and threshold: 10 minutes and 3 runs means a broken zone is reported after
   about 30 minutes. Is that fast enough for the mail consumer, and slow enough not to stop mail on
   a short outage?
