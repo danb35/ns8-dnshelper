@@ -46,18 +46,10 @@
                 .join(', '),
             })
           "
+          :actionLabel="$t('status.manage_zones')"
+          @action="goToAppPage(instanceName, 'zones')"
           :showCloseButton="false"
-        >
-          <template #actions>
-            <NsButton
-              kind="ghost"
-              :icon="ArrowRight20"
-              @click="goToAppPage(instanceName, 'zones')"
-            >
-              {{ $t("status.manage_zones") }}
-            </NsButton>
-          </template>
-        </NsInlineNotification>
+        />
       </cv-column>
     </cv-row>
     <cv-row v-if="!loading.load && !error.load && !zones.length">
