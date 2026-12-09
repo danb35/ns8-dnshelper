@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 dnshelper contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Run the health timer if the restored settings check some zone. health.json is
+# not backed up: every zone is "unknown" until enough runs agree.
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.environ['AGENT_INSTALL_DIR'], 'pypkg'))
+import dnshelper_lib
+
+subprocess.run(['systemctl', '--user', 'daemon-reload'])
+dnshelper_lib.ensure_state()
+dnshelper_lib.apply_health_timer()

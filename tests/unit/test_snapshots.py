@@ -176,10 +176,12 @@ class SnapshotTests(Base):
 
     def test_settings(self):
         self.assertEqual(lib.get_configuration({})['settings'],
-                         {'snapshot_max_count': 50, 'snapshot_max_age_days': 90, 'delegates': []})
+                         {'snapshot_max_count': 50, 'snapshot_max_age_days': 90, 'delegates': [],
+                          'health': {'interval': 10, 'threshold': 3, 'zones': []}})
         lib.configure_module(None)  # the UI may send no payload
         lib.configure_module({'snapshot_max_age_days': 30})
-        self.assertEqual(lib.load_settings(), {'snapshot_max_count': 50, 'snapshot_max_age_days': 30, 'delegates': []})
+        self.assertEqual(lib.load_settings(), {'snapshot_max_count': 50, 'snapshot_max_age_days': 30, 'delegates': [],
+                                               'health': {'interval': 10, 'threshold': 3, 'zones': []}})
         self.assertEqual(load(os.path.join(self.state, 'settings.json'))['snapshot_max_age_days'], 30)
 
     def test_restore_drops_unreadable_snapshots(self):

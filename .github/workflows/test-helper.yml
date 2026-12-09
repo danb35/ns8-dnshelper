@@ -35,9 +35,9 @@ jobs:
       - name: Install restic (backup and restore round-trip tests)
         working-directory: .
         run: sudo apt-get update && sudo apt-get install -y restic
-      - name: Install cryptography (sealed get-provider-config answers)
+      - name: Install cryptography (sealed get-provider-config answers) and jsonschema (action schemas)
         working-directory: .
-        run: python3 -m pip install cryptography
+        run: python3 -m pip install cryptography jsonschema
       - name: Python unit tests against the built helper
         working-directory: .
         env:

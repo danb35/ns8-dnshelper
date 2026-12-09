@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 dnshelper contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Load the health timer's unit files, and run the timer if some zone is checked.
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.environ['AGENT_INSTALL_DIR'], 'pypkg'))
+import dnshelper_lib
+
+subprocess.run(['systemctl', '--user', 'daemon-reload'])
+dnshelper_lib.ensure_state()
+dnshelper_lib.apply_health_timer()

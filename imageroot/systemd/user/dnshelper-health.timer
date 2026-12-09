@@ -1,0 +1,17 @@
+#
+# Copyright (C) 2026 dnshelper contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Enabled only while some zone is checked (configure-module). Fires every
+# minute; health-check runs the checks when the configured interval has passed.
+[Unit]
+Description=dnshelper zone health checks, every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

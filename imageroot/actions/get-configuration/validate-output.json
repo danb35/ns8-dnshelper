@@ -87,6 +87,16 @@
                     "delegated_to": {
                         "type": "string",
                         "description": "'module/<id>' when the zone's credential is that delegate module's; '' otherwise"
+                    },
+                    "health": {
+                        "enum": [
+                            "ok",
+                            "warning",
+                            "failed",
+                            "unknown",
+                            null
+                        ],
+                        "description": "The zone's health-check status, or null when the zone is not checked (DESIGN.md, Zone health checks). 'unknown' until enough runs agreed"
                     }
                 }
             }
@@ -96,7 +106,8 @@
             "required": [
                 "snapshot_max_count",
                 "snapshot_max_age_days",
-                "delegates"
+                "delegates",
+                "health"
             ],
             "additionalProperties": false,
             "properties": {
@@ -116,6 +127,29 @@
                         "type": "string"
                     },
                     "description": "Module ids that may add credentials and zones"
+                },
+                "health": {
+                    "type": "object",
+                    "required": [
+                        "interval",
+                        "threshold",
+                        "zones"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                        "interval": {
+                            "type": "integer"
+                        },
+                        "threshold": {
+                            "type": "integer"
+                        },
+                        "zones": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    }
                 }
             }
         }

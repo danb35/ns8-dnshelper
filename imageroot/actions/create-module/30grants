@@ -23,6 +23,9 @@ reader_actions=(
     list-owners
     check-propagation
     list-providers
+    get-zone-health
+    watch-records
+    unwatch-records
 )
 writer_actions=(
     append-records
