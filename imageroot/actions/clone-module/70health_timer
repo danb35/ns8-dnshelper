@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env python3
 
 #
 # Copyright (C) 2026 dnshelper contributors
@@ -6,8 +6,18 @@
 #
 
 # As after a restore: run the health timer if the settings check some zone.
+# A clone or move copies the whole state directory, health.json included, but
+# those results were measured from the source instance's node: drop them, so
+# every zone is "unknown" until enough runs here agree, as after a restore
+# (health.json is not in the backup).
 
-set -e
-exec 1>&2
+import os
+import subprocess
+import sys
 
-"${AGENT_INSTALL_DIR}/actions/restore-module/70health_timer" </dev/null
+sys.path.insert(0, os.path.join(os.environ['AGENT_INSTALL_DIR'], 'pypkg'))
+import dnshelper_lib
+
+dnshelper_lib.forget_health_results()
+subprocess.run([os.path.join(os.environ['AGENT_INSTALL_DIR'], 'actions', 'restore-module', '70health_timer')],
+               stdin=subprocess.DEVNULL, stdout=sys.stderr, check=True)

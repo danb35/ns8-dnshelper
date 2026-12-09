@@ -1001,7 +1001,9 @@ with an optional expected value. These matter more for mail than the zone-wide c
 ### Backup and restore
 
 - `state/health.json` is **not** backed up: results go stale and the next runs rebuild them.
-  After a restore or clone, every zone is `unknown` until `threshold` runs have agreed.
+  After a restore or clone, every zone is `unknown` until `threshold` runs have agreed. A clone
+  or move copies the whole state directory, so its `70health_timer` step deletes the copied
+  `health.json` (found on the test node, 2026-12-09: the clone showed the source node's results).
 - `state/watches` **is** backed up, like the owner index: it is what consumers asked for. A
   consumer restored under a new module id registers its watches again; the old id's are dropped by
   its `module-removed`, or stay until then.
