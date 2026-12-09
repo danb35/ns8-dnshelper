@@ -925,9 +925,14 @@ the zone's own NS records, not the parent's, so it would miss a broken delegatio
 ### Which zones are checked
 
 Opt-in per zone, by the administrator (Settings page, or a switch on the Zones page): the setting
-`health` in `settings.json`, `{"interval": 10, "threshold": 3, "zones": ["example.com"]}`, interval
-in minutes (5-1440). Not all zones by default: an adopted ns8-powerdns zone that is only used
-inside the network has no public delegation and would fail forever.
+`health` in `settings.json`, `{"interval": 10, "threshold": 3, "zones": ["example.com"]}`. Not all
+zones by default: an adopted ns8-powerdns zone that is only used inside the network has no public
+delegation and would fail forever.
+
+Decision (2026-12-09): the interval and the threshold are settings for the whole module
+(`configure-module`, Settings page), defaults 10 minutes and 3 runs, so a broken zone is reported
+after about 30 minutes. Interval 5-1440 minutes, threshold 1-10 runs; the page shows the time to a
+reported change (interval × threshold). Not per zone for now.
 
 ### Watched records
 
@@ -1004,9 +1009,6 @@ with an optional expected value. These matter more for mail than the zone-wide c
 
 ### Open questions
 
-- Default interval and threshold: 10 minutes and 3 runs means a broken zone is reported after
-  about 30 minutes. Is that fast enough for the mail consumer, and slow enough not to stop mail on
-  a short outage?
 - Only one dnshelper instance per node, but a cluster may have several, each checking its own
   zones. Nothing needs to be shared; noted so it is a decision.
 
