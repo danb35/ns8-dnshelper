@@ -886,7 +886,9 @@ interval had passed, turned off with the last zone; module calls through the api
 with a rule, `automx39` refused without one, `health` in `list-zones` and `has-zone`); watches with
 and without a value; the event published on each change and on nothing else; a consumer module's
 removal through NS8 dropping its watches and keeping the administrator's on the same record; the
-timer's own runs over 40 minutes, statuses unchanged. That test found that
+timer's own runs over 40 minutes, statuses unchanged; a clone to another node and a restore there
+from a backup in a local repository: settings and watches kept, the timer running, every zone
+`unknown` until three runs agreed (the clone needed the fix below). That test found that
 a just-added watch made an ok zone `unknown` for two runs (fixed: an unknown check counts only when
 no check has a result). Origin: forum topic 28774, posts 45 and 47 (2026-12). The first
 consumer is a kumoMTA module that wants to stop sending mail through a domain whose DNS is broken.
