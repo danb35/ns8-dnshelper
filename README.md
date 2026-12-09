@@ -398,7 +398,10 @@ from the administrator: the API key is never shown or typed. Design: DESIGN.md, 
 ns8-powerdns zones", and powerdns DESIGN §8.
 
 - The image declares `org.nethserver.authorizations=powerdns@any:dnsprovider`, which lets dnshelper
-  call the primary's `get-provider-config` (API URL, key, server id and zone list).
+  call the primary's `get-provider-config` (API URL, key, server id and zone list). dnshelper sends
+  a public key made for that call, so powerdns returns the answer encrypted and NS8's task records
+  in Redis hold no API key in clear. A powerdns from before sealing answers in clear: it still
+  works, with a warning in the log to update it.
 - One reconcile, `sync-powerdns`, runs on the primary's `powerdns-zones-changed` and
   `powerdns-provider-changed` events, when the primary is removed (`module-removed`), at install,
   update, restore and clone, and from the **Sync with PowerDNS** button on the Zones page.

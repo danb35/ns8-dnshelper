@@ -170,6 +170,13 @@ Checklist, in addition to the usual live test against a real zone (README's Prov
   holding `state/`; `10restore` runs `restic restore --target .` excluding only `state/environment`.
 - Logging (journald): audit lines with caller, zone, record changes. Never log credentials or
   raw provider errors that might echo them. Map provider errors to structured NS8 errors.
+- Task records (issue #142). NS8 keeps every finished task in Redis for 8 hours. It masks input
+  keys ending in `password`, `secret`, `token`, `key` or `pass` (any case, at any depth), but
+  stores output and `error` as they are. So: a secret credential field must end in one of those
+  suffixes (`registry/secrets_test.go` checks it); no action returns a secret (`get-configuration`
+  gives `secrets_set`, the names only); no secret reaches stderr, which becomes the task's
+  `error`. A secret dnshelper receives as task output is sealed for it (see "The API key").
+  Review every new action and field against this.
 
 ## Authorization
 
@@ -328,8 +335,18 @@ The key is stored like the key of any PowerDNS credential: in `fields.api_key` o
 file, mode 0600, written atomically by the existing `_write_private`. It is never passed to
 `agent.set_env()`, never in argv or environment (it reaches the Go helper on stdin as for every
 credential), never in the audit line, and `get-configuration` shows it only as "set" (the
-provider schema marks `api_key` secret). Task output of `get-provider-config` holds the key; that
-is acceptable (powerdns §8.1: only the calling module and cluster administrators can read it).
+provider schema marks `api_key` secret).
+
+Task output of `get-provider-config` holds the key, and NS8 keeps finished tasks in Redis for 8
+hours, output in clear (issue #142). So each call sends a `public_key`: a new RSA-OAEP 2048 key
+pair is made in `_provider_config()`, the private key stays in that process and is never stored.
+powerdns (since danb35/ns8-powerdns#36) answers `{"sealed": {"key", "iv", "data"}}`, ns8-kopia's
+format: an AES-GCM key wrapped with the public key. A seal that cannot be opened is
+`primary_unreachable`, changing nothing. An older powerdns ignores the key and answers in clear,
+which cannot be told apart from a broken one: accepted, with a warning to update powerdns. Once
+older versions are gone, treat a clear answer as an error. powerdns's caller check
+(`module/dnshelper<N>` only) is what stops another module from sending its own key. Not a
+protection against a cluster administrator, who can run the action without a key.
 
 ### Read-only for the administrator
 

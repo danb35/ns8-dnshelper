@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -690,9 +691,12 @@ class FakeAgent:
     SD_ERR, SD_INFO, SD_WARNING = '<3>', '<6>', '<4>'
 
     def __init__(self, primaries=('powerdns1',), zones=('example.com',), key=PDNS_KEY, leader_down=False,
-                 task_fails=False):
+                 task_fails=False, seal='yes'):
         self.primaries, self.zones, self.key = list(primaries), list(zones), key
         self.leader_down, self.task_fails = leader_down, task_fails
+        # seal: 'yes' as powerdns with sealing, 'no' as an older one, 'broken' a seal that cannot be opened
+        self.seal = seal
+        self.data = []
         self.redis = mock.Mock()
         if leader_down:
             self.redis.ping.side_effect = ConnectionError('leader down')
@@ -708,11 +712,29 @@ class FakeAgent:
 
     def _run(self, agent_id, action, data={}, **kw):
         self.calls.append((agent_id, action))
+        self.data.append(data)
         if self.task_fails:
             return {'exit_code': 1, 'output': '', 'error': 'api key ' + self.key}
-        return {'exit_code': 0, 'output': {
-            'provider': 'powerdns', 'zones': list(self.zones),
-            'fields': {'api_url': 'http://10.5.4.1:20004', 'api_key': self.key, 'server_id': 'localhost'}}}
+        out = {'provider': 'powerdns', 'zones': list(self.zones),
+               'fields': {'api_url': 'http://10.5.4.1:20004', 'api_key': self.key, 'server_id': 'localhost'}}
+        if self.seal != 'no':
+            out = seal_for(out, data['public_key'])
+            if self.seal == 'broken':
+                out['sealed']['data'] = base64.b64encode(b'not the data').decode()
+        return {'exit_code': 0, 'output': out}
+
+
+def seal_for(payload, public_key):
+    """What powerdns's sealing.seal() returns (ns8-kopia's format)."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = serialization.load_der_public_key(base64.b64decode(public_key))
+    aes_key, iv = AESGCM.generate_key(bit_length=256), os.urandom(12)
+    oaep = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+    return {'sealed': {'key': base64.b64encode(key.encrypt(aes_key, oaep)).decode(),
+                       'iv': base64.b64encode(iv).decode(),
+                       'data': base64.b64encode(AESGCM(aes_key).encrypt(iv, json.dumps(payload).encode(), None)).decode()}}
 
 
 class PowerDNSSyncTests(Base):
@@ -829,6 +851,35 @@ class PowerDNSSyncTests(Base):
             self.assertIsNone(lib.run_sync('test'))
         self.assertIn('get-provider-config of powerdns1 failed', err.getvalue())
         self.assertNotIn(PDNS_KEY, err.getvalue())
+
+    def test_sends_a_new_public_key_each_time_and_opens_the_sealed_answer(self):
+        from cryptography.hazmat.primitives import serialization
+        agent = FakeAgent(zones=['example.com'])
+        self.sync(agent)
+        self.sync(agent)
+        keys = [d['public_key'] for d in agent.data]
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertEqual(serialization.load_der_public_key(base64.b64decode(keys[0])).key_size, 2048)
+        self.assertEqual(list(self.zones()), ['example.com'])
+        cred = load(os.path.join(self.state, 'credentials', 'powerdns1.json'))
+        self.assertEqual(cred['fields']['api_key'], PDNS_KEY)
+        self.assertNotIn('in clear', self.log_text)
+
+    def test_an_answer_in_clear_from_an_older_powerdns_is_accepted_with_a_warning(self):
+        out = self.sync(FakeAgent(zones=['example.com'], seal='no'))
+        self.assertEqual(out['added'], ['example.com'])
+        self.assertIn('<4>dnshelper: sync-powerdns: powerdns1 answered get-provider-config in clear', self.log_text)
+
+    def test_a_seal_that_cannot_be_opened_changes_nothing(self):
+        self.sync(FakeAgent(zones=['example.com']))
+        agent, err = FakeAgent(zones=['example.org'], seal='broken'), io.StringIO()
+        with mock.patch.object(lib, '_agent', return_value=agent), mock.patch.object(sys, 'stderr', err), \
+                self.assertRaises(lib.ActionError) as cm:
+            lib.sync_powerdns({}, agent=agent)
+        self.assertEqual(cm.exception.entry['error'], 'primary_unreachable')
+        self.assertIn('<3>dnshelper: sync-powerdns: the answer of powerdns1 is sealed but cannot be opened',
+                      err.getvalue())
+        self.assertEqual(list(self.zones()), ['example.com'])
 
     def test_invalid_zone_names_are_skipped(self):
         out = self.sync(FakeAgent(zones=['example.com', 'localhost', 5]))
