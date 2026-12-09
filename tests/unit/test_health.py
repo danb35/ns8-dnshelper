@@ -189,6 +189,28 @@ class HealthTests(Base):
         self.assertEqual(lib.forget_watcher('mail1'), ['example.com'])
         self.assertEqual([r['callers'] for r in self.health('example.com')['zones'][0]['records']], [['admin']])
 
+    def test_a_new_watch_does_not_move_an_ok_zone(self):
+        # seen on the test node: the new record's 'unknown' made the zone unknown
+        # for two runs, and published two events for nothing
+        self.configure(zones=['example.com'])
+        for _ in range(3):
+            self.run_check(report({'example.com': 'ok'}))
+        self.assertEqual(len(self.agent.published()), 1)
+        lib.watch_records({'zone': 'example.com', 'records': [{'name': '_x', 'type': 'TXT'}]})
+        for _ in range(2):
+            self.run_check(report({'example.com': {'records': ['failed']}}))
+            z = self.health('example.com')['zones'][0]
+            self.assertEqual((z['status'], z['records'][0]['status']), ('ok', 'unknown'))
+        self.assertEqual(len(self.agent.published()), 1)
+        self.run_check(report({'example.com': {'records': ['failed']}}))
+        self.assertEqual(self.health('example.com')['zones'][0]['status'], 'failed')
+        self.assertEqual(self.agent.published()[-1][1], {'zone': 'example.com', 'status': 'failed', 'previous': 'ok'})
+        # unwatching the failing record puts the zone back at once
+        lib.unwatch_records({'zone': 'example.com', 'records': [{'name': '_x', 'type': 'TXT'}]})
+        self.run_check(report({'example.com': 'ok'}))
+        self.assertEqual(self.health('example.com')['zones'][0]['status'], 'ok')
+        self.assertIn('failed -> ok (watched records changed)', self.log_text)
+
     def test_a_module_sees_only_zones_it_may_read(self):
         lib.set_policy({'rules': [{'caller': 'module/mail1', 'zones': ['example.org'], 'access': 'read'}]})
         self.configure(zones=['example.com', 'example.org'])

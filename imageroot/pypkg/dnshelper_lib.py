@@ -1382,8 +1382,11 @@ def _load_health():
 
 
 def _worst(statuses):
-    statuses = [s for s in statuses if s in HEALTH_STATUSES]
-    return max(statuses, key=HEALTH_STATUSES.index) if statuses else 'unknown'
+    """The worst status that has a result. 'unknown' only when nothing has one
+    yet, so a check still waiting for its first agreed runs (a record a module
+    just asked to watch) does not move a zone that is ok."""
+    known = [s for s in statuses if s in HEALTH_STATUSES and s != 'unknown']
+    return max(known, key=HEALTH_STATUSES.index) if known else 'unknown'
 
 
 def _zone_health_status(zone, health=None):
@@ -1655,7 +1658,7 @@ def run_health_check(agent=None, force=False):
                 entry['changed'] = now
                 events.append((z, entry['status'], previous))
                 _log('SD_WARNING' if entry['status'] in ('warning', 'failed') else 'SD_INFO',
-                     'health of %s: %s -> %s (%s)' % (z, previous, entry['status'], ', '.join(changes) or 'no change of a check'))
+                     'health of %s: %s -> %s (%s)' % (z, previous, entry['status'], ', '.join(changes) or 'watched records changed'))
         _write_private(_health_path(), state)
     for z, status, previous in events:
         _publish_health(agent, z, status, previous)
