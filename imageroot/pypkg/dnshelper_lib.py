@@ -35,6 +35,7 @@ policy rule. The administrator may remove them or take them over, but not edit
 them in place (DESIGN.md, Delegated access, phase 2).
 """
 
+import base64
 import datetime
 import fcntl
 import fnmatch
@@ -1384,14 +1385,64 @@ def _powerdns_primaries(agent):
     return sorted({p['module_id'] for p in providers if p.get('module_id')})
 
 
-def _provider_config(agent, module_id):
-    """The PowerDNS fields and zones of the primary, from its get-provider-config."""
+SEAL_KEY_BITS = 2048
+
+
+def _new_seal_key_pair():
+    """An RSA key pair for one get-provider-config call (issue #142).
+
+    The private key never leaves this process and is never stored: there is
+    nothing to leak from a copy of the state. Returns (private key, base64 DER
+    SPKI public key), the form powerdns's get-provider-config takes.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    private = rsa.generate_private_key(public_exponent=65537, key_size=SEAL_KEY_BITS)
+    public = private.public_key().public_bytes(serialization.Encoding.DER,
+                                               serialization.PublicFormat.SubjectPublicKeyInfo)
+    return private, base64.b64encode(public).decode()
+
+
+def _open_sealed(sealed, private_key):
+    """The JSON sealed by powerdns (ns8-kopia's format): an AES-GCM key wrapped
+    with RSA-OAEP (SHA-256). None when it cannot be opened."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    oaep = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
     try:
-        response = agent.tasks.run('module/' + module_id, action='get-provider-config', data={},
-                                   extra={'isNotificationHidden': True})
+        aes_key = private_key.decrypt(base64.b64decode(sealed['key']), oaep)
+        data = AESGCM(aes_key).decrypt(base64.b64decode(sealed['iv']), base64.b64decode(sealed['data']), None)
+        return json.loads(data)
+    except (KeyError, TypeError, ValueError, InvalidTag):
+        return None
+
+
+def _provider_config(agent, module_id):
+    """The PowerDNS fields and zones of the primary, from its get-provider-config.
+
+    The answer holds the API key, and NS8 keeps task output in Redis for 8 hours,
+    so dnshelper sends a public key and powerdns seals the answer for it. A powerdns
+    from before sealing ignores the key and answers in clear: accepted, with a
+    warning to update it, since it cannot be told apart from one that should have
+    sealed. powerdns's caller check is what stops another module from sending its
+    own key.
+    """
+    private_key, public_key = _new_seal_key_pair()
+    try:
+        response = agent.tasks.run('module/' + module_id, action='get-provider-config',
+                                   data={'public_key': public_key}, extra={'isNotificationHidden': True})
     except Exception:
         response = {}
     out = response.get('output') if isinstance(response, dict) and response.get('exit_code') == 0 else None
+    if isinstance(out, dict) and 'sealed' in out:
+        out = _open_sealed(out['sealed'], private_key) if isinstance(out['sealed'], dict) else None
+        if out is None:
+            _log('SD_ERR', 'sync-powerdns: the answer of %s is sealed but cannot be opened' % module_id)
+    elif isinstance(out, dict):
+        _log('SD_WARNING', 'sync-powerdns: %s answered get-provider-config in clear, so its API key '
+             'stays readable in Redis for 8 hours; update powerdns to a version that seals it' % module_id)
     fields = out.get('fields') if isinstance(out, dict) else None
     zones = out.get('zones') if isinstance(out, dict) else None
     if (not isinstance(fields, dict) or out.get('provider') != 'powerdns' or not isinstance(zones, list)
