@@ -415,6 +415,29 @@ out, so a short TTL before a planned change makes it take effect sooner.
 
 ![Checking propagation](images/records-propagation.png)
 
+## Checking zone health
+
+dnshelper can check your zones on a schedule, from this node. In a zone's menu on the **Zones**
+page, **Turn on health checks** starts them; the **Health** column then shows **OK**, **Warning**,
+**Failed** or **Unknown** (not enough checks yet). **Health checks**, in the same menu, shows each
+check and when it last ran:
+
+- **Delegation from the parent zone**: the parent zone (for `example.com`, the `com` servers)
+  points to the zone's name servers, and to the same ones the zone lists.
+- **Name servers answer**: each of those name servers answers for the zone.
+- **Name servers serve the same serial**: a different serial usually means a secondary lags
+  behind; a warning only.
+- **DNSSEC keys match the parent**: if the zone is signed, the DS record at the parent matches one
+  of its keys. When none does, resolvers that check DNSSEC refuse the whole zone.
+- **Watched records**: records other modules asked dnshelper to watch, such as a mail module's MX
+  and SPF records.
+
+The checks never use your DNS host's API. A status changes only after several checks in a row
+agree, so a single lost answer raises no alarm. When the node itself cannot reach DNS, nothing is
+changed and the dialog says so. A zone used only inside your network has no public delegation and
+would always fail: leave its checks off. The **Status** page lists checked zones that have
+problems. Other modules can read the results and are told when a zone's status changes.
+
 ## Settings
 
 **Settings** holds how many snapshots dnshelper keeps for each zone, and for how long. Older
@@ -428,6 +451,10 @@ commas: for example `dnsapi1`. It is empty by default, and a module needs both t
 your customers' for example: list only modules you trust with them. Removing a module from the
 list stops it from using or changing its zones at once; they stay, tagged, until you take them
 over or delete them.
+
+**Zone health checks** sets how often the checks run (every 10 minutes by default) and how many
+checks in a row must agree before a zone's status changes (3 by default). The page shows how long
+a problem takes to be reported: with the defaults, about 30 minutes.
 
 ![Settings](images/settings.png)
 

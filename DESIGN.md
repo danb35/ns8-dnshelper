@@ -39,7 +39,7 @@ Status: build order steps 1-7 done (scaffold, Go helper, actions + credential st
 | Snapshots (admin) | `list-snapshots`, `get-snapshot`, `create-snapshot`, `delete-snapshot`, `diff-snapshot` |
 | UI convention | `configure-module`, `get-configuration` |
 | Admin | `add-zone`, `update-zone`, `remove-zone`, `validate-zone`, `sync-powerdns` |
-| Consumer API | `list-zones`, `has-zone`, `get-records`, `append-records`, `set-records`, `delete-records`, `apply-changes`, `list-owners`, `check-propagation`, `list-providers` |
+| Consumer API | `list-zones`, `has-zone`, `get-records`, `append-records`, `set-records`, `delete-records`, `apply-changes`, `list-owners`, `check-propagation`, `list-providers`, `get-zone-health`, `watch-records`, `unwatch-records` |
 
 Each action: `validate-input.json` and `validate-output.json` (NS8 validation framework).
 Record types in the API map to libdns v1 types: CNAME, TXT, SRV, Address (A/AAAA), MX, NS, CAA,
@@ -877,9 +877,10 @@ Not tried on a node: a restore with delegated credentials (unit tests only).
 
 Not designed further until phase 2 is in use.
 
-## Zone health checks (draft)
+## Zone health checks
 
-Status: design only (issue #143). Origin: forum topic 28774, posts 45 and 47 (2026-12). The first
+Status: implemented (issue #143), with unit tests, the Go checks run against real DNS and the UI
+tried in the harness; not yet tried on a node. Origin: forum topic 28774, posts 45 and 47 (2026-12). The first
 consumer is a kumoMTA module that wants to stop sending mail through a domain whose DNS is broken.
 Other modules will act on what dnshelper reports, so the status model matters more than the checks.
 
@@ -960,7 +961,8 @@ with an optional expected value. These matter more for mail than the zone-wide c
   changed, message, details}}, records: [...]}`, plus `node_dns`. Modules see the watched records
   they registered; administrators see all.
 - `has-zone` and `list-zones` add `health` (the zone's status, or `null` when not checked), so a
-  consumer that already calls them needs no second call for the common case.
+  consumer that already calls them needs no second call for the common case. `has-zone` gives
+  `null` too when the caller may not use the zone.
 - Event **`dnshelper-zone-health-changed`** on `module/<id>/event/`, payload
   `{"zone", "status", "previous"}`, when a zone's status changes (after hysteresis). Minimal as the
   NS8 convention asks (verified in the ns8-core developer manual, Events: past tense, a JSON
@@ -972,11 +974,18 @@ with an optional expected value. These matter more for mail than the zone-wide c
 
 - dnshelper's first periodic component: `dnshelper-health.timer` and `dnshelper-health.service`
   in `imageroot/systemd/user/`, a oneshot running `runagent health-check`. `configure-module`
-  enables the timer when at least one zone is checked, sets `OnUnitActiveSec` from the interval
-  (a drop-in), and disables it otherwise. ns8-powerdns's reconcile timer is the precedent.
-- The Go helper gets an operation `check-health`: zones, watched records and the previous
-  counters in, results out. It needs no credentials and gets none. Zones run a few at a time;
-  referrals for a shared parent are cached within a run.
+  enables the timer when at least one zone is checked and disables it otherwise. ns8-powerdns's
+  reconcile timer is the precedent. As built: the timer fires every minute and `health-check`
+  returns at once unless `interval` minutes have passed since the last run, so changing the
+  interval needs no systemd drop-in or reload. `health-check --now` runs at once.
+- The Go helper gets an operation `check-health` (`helper/internal/dnsops/health.go`): zones and
+  watched records in, this run's raw results out. It needs no credentials and gets none. Zones
+  run four at a time. As built, the helper keeps no state: the hysteresis is applied in Python,
+  which has the history. It first asks three root servers of each address family for `. NS`:
+  none answering means `node_dns: "unreachable"`, and when only IPv4 answers, the name servers'
+  IPv6 addresses are skipped, so an IPv4-only node does not warn about every zone.
+- The "every zone fails at once" rule counts only with two or more checked zones: with one, the
+  root probe has already shown the node reaches DNS.
 - `state/health.json` holds the statuses and counters, written atomically under its own flock, so
   a run that takes longer than the interval does not overlap the next.
 - Audit: a status change writes a log line (zone, check, old and new status), not every run.

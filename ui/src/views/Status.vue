@@ -30,6 +30,36 @@
         />
       </cv-column>
     </cv-row>
+    <cv-row v-if="unhealthy.length">
+      <cv-column>
+        <NsInlineNotification
+          :kind="
+            unhealthy.some((z) => z.health === 'failed') ? 'error' : 'warning'
+          "
+          :title="$t('health.status_page_title')"
+          :description="
+            $t('health.status_page', {
+              zones: unhealthy
+                .map(
+                  (z) => z.zone + ' (' + $t('health.status_' + z.health) + ')'
+                )
+                .join(', '),
+            })
+          "
+          :showCloseButton="false"
+        >
+          <template #actions>
+            <NsButton
+              kind="ghost"
+              :icon="ArrowRight20"
+              @click="goToAppPage(instanceName, 'zones')"
+            >
+              {{ $t("status.manage_zones") }}
+            </NsButton>
+          </template>
+        </NsInlineNotification>
+      </cv-column>
+    </cv-row>
     <cv-row v-if="!loading.load && !error.load && !zones.length">
       <cv-column>
         <NsInlineNotification
@@ -223,6 +253,10 @@ export default {
   },
   computed: {
     ...mapState(["instanceName", "instanceLabel", "core", "appName"]),
+    // checked zones whose health is not ok (unknown is not a problem)
+    unhealthy() {
+      return this.zones.filter((z) => ["warning", "failed"].includes(z.health));
+    },
     installationNodeTitle() {
       if (this.status && this.status.node) {
         if (this.status.node_ui_name) {

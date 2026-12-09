@@ -70,7 +70,10 @@
     "list-owners": "List record owners",
     "check-propagation": "Check propagation",
     "release-records": "Keep records",
-    "take-over-credential": "Take over credential"
+    "take-over-credential": "Take over credential",
+    "get-zone-health": "Get zone health",
+    "watch-records": "Watch records",
+    "unwatch-records": "Stop watching records"
   },
   "error": {
     "error": "Error",
@@ -125,7 +128,8 @@
     "sync_multiple": "{modules} all claim to be the PowerDNS primary. Nothing was changed.",
     "sync_failed": "Cannot sync with PowerDNS",
     "remove_zone_snapshots": "The zone's snapshot is deleted too. | The zone's {count} snapshots are deleted too.",
-    "delegated_to": "Delegated to {module}"
+    "delegated_to": "Delegated to {module}",
+    "col_health": "Health"
   },
   "records": {
     "title": "Records",
@@ -305,7 +309,10 @@
     "not_delegated": "This credential is not delegated",
     "zone_overlaps": "This zone is inside, or contains, a zone that is managed already",
     "invalid_module_id": "Not a valid module id",
-    "too_many_delegates": "Too many delegate modules"
+    "too_many_delegates": "Too many delegate modules",
+    "out_of_range": "Out of range",
+    "too_many_watches": "Too many watched records in this zone",
+    "invalid_name": "Invalid record name"
   },
   "snapshots": {
     "button": "Snapshots",
@@ -354,7 +361,14 @@
     "delegates_warning": "A delegate holds the credentials its users give it. List only modules you trust with them.",
     "delegates": "Delegate modules",
     "delegates_placeholder": "dnsapi1",
-    "delegates_help": "Module ids, separated by commas. Leave empty to allow none."
+    "delegates_help": "Module ids, separated by commas. Leave empty to allow none.",
+    "health_title": "Zone health checks",
+    "health_intro": "Turn the checks on for each zone on the Zones page. They ask the zone's name servers, and the parent zone's, whether the zone is delegated and served correctly, and check the records other modules asked to watch. They never call your DNS host's API.",
+    "health_interval": "Minutes between checks",
+    "health_interval_help": "From 5 to 1440.",
+    "health_threshold": "Checks that must agree",
+    "health_threshold_help": "A zone's status changes only after this many checks in a row agree, so one lost answer does not raise an alarm. From 1 to 10.",
+    "health_delay": "A problem is reported after about {minutes} minutes."
   },
   "record_form": {
     "address": "Address",
@@ -522,5 +536,40 @@
     "take_over_zones": "Zones that use it: {zones}",
     "taken_over_title": "Credential taken over",
     "taken_over": "{name} and its zones are no longer delegated to {module}."
+  },
+  "health": {
+    "title": "Health of {zone}",
+    "cannot_load": "Cannot load the health checks",
+    "cannot_change": "Cannot change the health checks",
+    "intro": "Checked every {interval} minutes. A status changes after {threshold} checks in a row agree.",
+    "not_enabled": "Health checks are off for this zone. Turn them on from the zone's menu.",
+    "not_checked_yet": "Not checked yet",
+    "checked": "Last checked {time}",
+    "last_result": "last check: {status}",
+    "reload": "Reload",
+    "details": "Health checks",
+    "turn_on": "Turn on health checks",
+    "turn_off": "Turn off health checks",
+    "turned_on_title": "Health checks on",
+    "turned_on": "{zone} will be checked from the next run.",
+    "turned_off_title": "Health checks off",
+    "turned_off": "{zone} is no longer checked.",
+    "off": "Not checked",
+    "status_ok": "OK",
+    "status_warning": "Warning",
+    "status_failed": "Failed",
+    "status_unknown": "Unknown",
+    "status_null": "Not checked",
+    "check_delegation": "Delegation from the parent zone",
+    "check_servers": "Name servers answer",
+    "check_serial": "Name servers serve the same serial",
+    "check_dnssec": "DNSSEC keys match the parent",
+    "watched": "Watched records",
+    "no_watched": "No module watches records in this zone.",
+    "watched_by": "Watched by {callers}.",
+    "node_unreachable_title": "This node cannot reach DNS",
+    "node_unreachable": "The last check could not reach the root name servers from this node, so no zone status was changed.",
+    "status_page_title": "Zone health",
+    "status_page": "Some checked zones have problems: {zones}."
   }
 }

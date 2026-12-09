@@ -79,6 +79,65 @@
       <cv-row>
         <cv-column>
           <cv-tile light>
+            <h4 class="mg-bottom-md">{{ $t("settings.health_title") }}</h4>
+            <p class="mg-bottom-lg section-intro">
+              {{ $t("settings.health_intro") }}
+            </p>
+            <cv-skeleton-text
+              v-if="loading.load"
+              :paragraph="true"
+              :line-count="4"
+            />
+            <cv-form v-else @submit.prevent="saveHealth">
+              <NsTextInput
+                v-model.trim="form.health_interval"
+                type="number"
+                min="5"
+                max="1440"
+                :label="$t('settings.health_interval')"
+                :helper-text="$t('settings.health_interval_help')"
+                :invalid-message="$t(error.health_interval)"
+                :disabled="loading.saveHealth"
+                ref="health_interval"
+                class="mg-bottom-md narrow"
+              />
+              <NsTextInput
+                v-model.trim="form.health_threshold"
+                type="number"
+                min="1"
+                max="10"
+                :label="$t('settings.health_threshold')"
+                :helper-text="$t('settings.health_threshold_help')"
+                :invalid-message="$t(error.health_threshold)"
+                :disabled="loading.saveHealth"
+                ref="health_threshold"
+                class="mg-bottom-md narrow"
+              />
+              <p v-if="healthDelay" class="mg-bottom-lg section-intro">
+                {{ $t("settings.health_delay", { minutes: healthDelay }) }}
+              </p>
+              <NsInlineNotification
+                v-if="error.saveHealth"
+                kind="error"
+                :title="$t('action.configure-module')"
+                :description="error.saveHealth"
+                :showCloseButton="false"
+              />
+              <NsButton
+                kind="primary"
+                :icon="Save20"
+                :loading="loading.saveHealth"
+                :disabled="loading.saveHealth"
+              >
+                {{ $t("common.save") }}
+              </NsButton>
+            </cv-form>
+          </cv-tile>
+        </cv-column>
+      </cv-row>
+      <cv-row>
+        <cv-column>
+          <cv-tile light>
             <h4 class="mg-bottom-md">{{ $t("settings.delegates_title") }}</h4>
             <p class="mg-bottom-md section-intro">
               {{ $t("settings.delegates_intro") }}
@@ -136,6 +195,7 @@ import {
 import DnsHelperService from "../mixins/dnshelper";
 
 const LIMITS = { snapshot_max_count: 1000, snapshot_max_age_days: 3650 };
+const HEALTH_LIMITS = { interval: [5, 1440], threshold: [1, 10] };
 
 export default {
   name: "Settings",
@@ -157,8 +217,15 @@ export default {
         snapshot_max_count: "",
         snapshot_max_age_days: "",
         delegates: "",
+        health_interval: "",
+        health_threshold: "",
       },
-      loading: { load: true, save: false, saveDelegates: false },
+      loading: {
+        load: true,
+        save: false,
+        saveDelegates: false,
+        saveHealth: false,
+      },
       error: {
         load: "",
         save: "",
@@ -166,11 +233,22 @@ export default {
         delegates: "",
         snapshot_max_count: "",
         snapshot_max_age_days: "",
+        saveHealth: "",
+        health_interval: "",
+        health_threshold: "",
       },
     };
   },
   computed: {
     ...mapState(["core", "appName", "instanceName"]),
+    // minutes until a broken zone is reported: interval x threshold
+    healthDelay() {
+      const i = Number(this.form.health_interval);
+      const t = Number(this.form.health_threshold);
+      return Number.isInteger(i) && Number.isInteger(t) && i > 0 && t > 0
+        ? i * t
+        : 0;
+    },
   },
   beforeRouteEnter(to, from, next) {
     next((vm) => {
@@ -195,6 +273,8 @@ export default {
           this.form[k] = String(config.settings[k]);
         }
         this.form.delegates = (config.settings.delegates || []).join(", ");
+        this.form.health_interval = String(config.settings.health.interval);
+        this.form.health_threshold = String(config.settings.health.threshold);
       } catch (err) {
         this.error.load = this.errorText(err);
       }
@@ -220,6 +300,28 @@ export default {
         this.error.save = this.errorText(err);
       }
       this.loading.save = false;
+    },
+    async saveHealth() {
+      this.error.saveHealth = "";
+      const health = {};
+      for (const [k, [min, max]] of Object.entries(HEALTH_LIMITS)) {
+        const field = "health_" + k;
+        this.error[field] = "";
+        const n = Number(this.form[field]);
+        if (!Number.isInteger(n) || n < min || n > max) {
+          this.error[field] = "settings.invalid_number";
+          this.focusElement(field);
+          return;
+        }
+        health[k] = n;
+      }
+      this.loading.saveHealth = true;
+      try {
+        await this.callAction("configure-module", { data: { health } });
+      } catch (err) {
+        this.error.saveHealth = this.errorText(err);
+      }
+      this.loading.saveHealth = false;
     },
     async saveDelegates() {
       this.error.saveDelegates = "";

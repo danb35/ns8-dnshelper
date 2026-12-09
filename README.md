@@ -97,7 +97,8 @@ Each action has `validate-input.json` and `validate-output.json` under `imageroo
 | Zone files (admin) | `export-zone`, `import-zone` (plans only) |
 | Record owners | `list-owners`: which modules wrote which record (modules too, limited to what they may read); `release-records` (admin): keep records of removed modules |
 | Propagation | `check-propagation`: what each authoritative name server serves for a name and type (modules too, for what they may read) |
-| UI convention | `configure-module` (snapshot retention, delegates), `get-configuration` |
+| Zone health | `get-zone-health`, `watch-records`, `unwatch-records` (modules too, for what they may read); see [Zone health checks](#zone-health-checks) |
+| UI convention | `configure-module` (snapshot retention, delegates, health checks), `get-configuration` |
 
 `has-zone` takes a zone or a host name (`mail.example.com`) and returns the longest managed
 zone containing it. `validate-zone` checks a saved zone, a zone with a saved credential, or a
@@ -324,6 +325,41 @@ zone="example.com" add=["mail._domainkey TXT v=DKIM1..."] remove=[]`. Refusals a
 Adding, changing or removing a zone, or taking a credential over, publishes `service-dnshelper-changed` on
 `module/<id>/event/`, with `{"key", "module_id", "module_uuid"}` as payload. The service key is
 `module/<id>/srv/api/dnshelper`.
+
+### Zone health checks
+
+The administrator turns scheduled checks on per zone (Zones page; `configure-module` with
+`health.zones`). Every `health.interval` minutes (default 10) dnshelper asks, from the node:
+
+- `delegation`: walking down from the root servers, does the parent zone delegate the zone, and to
+  the same name servers the zone lists?
+- `servers`: does each delegated name server answer for the zone?
+- `serial`: do they serve the same SOA serial?
+- `dnssec`: does a DS record at the parent match one of the zone's keys? (An unsigned zone is ok.)
+- the records modules asked to watch.
+
+It never calls the DNS host's API. Each check is `ok`, `warning`, `failed` or `unknown`, and a
+status changes only after `health.threshold` checks in a row agree (default 3), so one lost answer
+does not move it. When the node itself cannot reach DNS, nothing changes and `node_dns` says
+`unreachable`. Treat `unknown` as "no information", never as failed.
+
+For a module (roles `dnsreader` and `dnswriter`, limited by the policy table like the other read
+actions):
+
+- `has-zone` and `list-zones` give `health`: the zone's status, or `null` when it is not checked.
+- `get-zone-health` (optional `zone`) gives every check with its `status`, `last_result`,
+  `checked`, `changed`, `message` and `details`, and the records the module watches. The
+  consumer decides what is fatal: a mail module may stop on `delegation`, `servers`, `dnssec` or
+  its MX, and ignore a lagging `serial`.
+- `watch-records` / `unwatch-records`: `{zone, records: [{name, type, data?}]}`, names relative to
+  the zone. Without `data` the servers must agree on a non-empty answer; with it they must serve
+  that value. A module may watch what its rules let it read. Watching does not turn checks on: the
+  answer's `enabled` says whether they run for the zone. A removed module's watches are dropped.
+- When a zone's status changes, dnshelper publishes `dnshelper-zone-health-changed` on
+  `module/<id>/event/` with `{"zone", "status", "previous"}`.
+
+`state/watches` is backed up; the results (`state/health.json`) are not, so after a restore every
+zone is `unknown` until enough checks agree. Design: DESIGN.md, "Zone health checks".
 
 ## Credentials
 
