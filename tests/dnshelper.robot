@@ -184,8 +184,11 @@ Check if the configuration survives the update to the image under test
     Run action    configure-module    {"snapshot_max_count":20,"snapshot_max_age_days":30}
     ${config} =    Run action    get-configuration
     ${policy} =    Run action    get-policy
+    # Not "force": with it, ns8-core runs "podman pull" on the extra images even when there are
+    # none (dnshelper has none), and podman fails for want of an argument. Without it, core
+    # pulls with podman-pull-missing, as an update from the Software center does.
     ${output}  ${stderr}  ${rc} =    Execute Command
-    ...    api-cli run update-module --data '{"force":true,"module_url":"${IMAGE_URL}","instances":["${module_id}"]}'
+    ...    api-cli run update-module --data '{"module_url":"${IMAGE_URL}","instances":["${module_id}"]}'
     ...    return_rc=True  return_stderr=True
     Should Be Equal As Integers    ${rc}  0    update-module failed: ${output} ${stderr}
     ${running} =    Execute Command    redis-cli hget module/${module_id}/environment IMAGE_URL
