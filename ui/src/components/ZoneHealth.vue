@@ -35,7 +35,7 @@
         />
         <p class="mg-bottom-md">
           {{
-            $t("health.intro", {
+            $tc("health.intro", result.threshold, {
               interval: result.interval,
               threshold: result.threshold,
             })

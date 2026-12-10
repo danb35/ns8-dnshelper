@@ -2,7 +2,7 @@
 
 Helper module for NethServer 8 (NS8) that lets other modules create, edit and remove DNS
 records through DNS hosts' APIs. Built on Go `libdns` (github.com/libdns/libdns, v1.x).
-Status: build order steps 1-7 done (scaffold, Go helper, actions + credential store, roles/policy/audit, backup/restore, UI, node integration test); adoption of ns8-powerdns zones (tested live 2026-11-05); the records editor (snapshots, editing, pending and bulk changes, zone files, record owners, PTR records, propagation check) and record-ownership cleanup (2026-11-06/07, each tried on a node); phase 1 of delegated access for an API module (2026-11-21, tried on a node); phase 2, delegated zones (2026-11-27, tried on a node with ns8-dnsapi). See README. Items marked **VERIFY** were not confirmed from docs.
+Status: build order steps 1-7 done (scaffold, Go helper, actions + credential store, roles/policy/audit, backup/restore, UI, node integration test); adoption of ns8-powerdns zones (tested live 2026-11-05); the records editor (snapshots, editing, pending and bulk changes, zone files, record owners, PTR records, propagation check) and record-ownership cleanup (2026-11-06/07, each tried on a node); phase 1 of delegated access for an API module (2026-11-21, tried on a node); phase 2, delegated zones (2026-11-27, tried on a node with ns8-dnsapi); zone health checks (2026-12-09, tried on a node); the reverse DNS check and automatic PTR records (2026-12-10, tried on a node). See README. Items marked **VERIFY** were not confirmed from docs.
 
 ## Requirements (from the owner)
 

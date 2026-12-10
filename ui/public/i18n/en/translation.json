@@ -612,7 +612,7 @@
     "title": "Health of {zone}",
     "cannot_load": "Cannot load the health checks",
     "cannot_change": "Cannot change the health checks",
-    "intro": "Checked every {interval} minutes. A status changes after {threshold} checks in a row agree.",
+    "intro": "Checked every {interval} minutes. A status changes when a check disagrees with it. | Checked every {interval} minutes. A status changes after {threshold} checks in a row agree.",
     "not_enabled": "Health checks are off for this zone. Turn them on from the zone's menu.",
     "not_checked_yet": "Not checked yet",
     "checked": "Last checked {time}",

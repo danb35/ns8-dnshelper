@@ -24,6 +24,14 @@ What has been checked, and where:
   server (see [tests/integration](tests/integration/README.md); it needs a node and is not part of
   CI).
 - The admin UI has been used in the real NS8 admin shell.
+- Zone health checks were tried on a node (2026-12-09): a Cloudflare zone, a signed zone and a
+  subzone with no delegation; module calls and watched records; the event; the timer over 40
+  minutes; module removal; a clone and a restore to another node.
+- The reverse DNS check and automatic PTR records were tried on a node against adopted PowerDNS
+  zones, IPv4 and IPv6 (2026-12-10): the check's findings and fixes; automatic PTR records through
+  the Records page, `set-records`, an import, a revert, module writes with and without
+  `on_behalf_of`, a PTR pointing to another host, an unreadable reverse zone, a PTR changed during
+  the write (`stale`), and the refusal for delegated zones. ClouDNS reverse zones were not tried.
 - Adoption of ns8-powerdns zones was tested on an NS8 test cluster with a live PowerDNS primary
   (2026-11-05): zones adopted, followed when added and removed at the primary, a reverse zone,
   record changes through dnshelper, the read-only refusals, and removal of the primary. Moves,
@@ -34,7 +42,8 @@ What has been checked, and where:
   `ns8-github-actions` QEMU workflow, which reports each leg as a status on the pull request).
 
 Known gaps: the French, German, Italian, Spanish and Portuguese translations were written without
-a native-speaker review, and the Basque (`eu`) locale still carries the template's placeholder text.
+a native-speaker review (including those of the health checks, the reverse DNS check and automatic
+PTR records, added for 0.9.0), and the Basque (`eu`) locale still carries the template's placeholder text.
 
 ## Install
 

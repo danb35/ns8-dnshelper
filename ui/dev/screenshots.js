@@ -123,9 +123,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await call("add-zone", { zone: "my-shop.net", credential: h.id });
     // the zones of the cluster's ns8-powerdns primary (powerdns1, faked by the harness)
     await call("sync-powerdns");
-    await nav("Status"); await nav("Zones");
+    // for the reverse DNS check: a host with no PTR, and a PTR to a host that lost its address
+    await call("append-records", { zone: "example.org", records: [{ name: "shop", type: "A", ttl: 3600, data: "192.0.2.40" }] });
+    await call("append-records", { zone: "2.0.192.in-addr.arpa", records: [{ name: "50", type: "PTR", ttl: 3600, data: "old.example.org." }] });
+    // health checks (the default threshold: three runs must agree) and automatic PTR records
+    await call("configure-module", {
+      health: { interval: 10, threshold: 3, zones: ["example.com", "example.org", "customer-shop.com"] },
+      auto_ptr: ["example.org"],
+    });
   });
+  // three runs of the checks, real DNS: customer-shop.com has no delegation, so it fails;
+  // mail1 watches each zone's MX record
+  await page.request.post(BASE + "dev/health-check?watch=mail1", { timeout: 120000 });
+  for (let i = 0; i < 2; i++) await page.request.post(BASE + "dev/health-check", { timeout: 120000 });
+  await run(async (root, findBy, call, sleep, nav) => { await nav("Status"); await nav("Zones"); await sleep(800); });
   await shot("zones");
+  await run(async (root, findBy, call, sleep) => {
+    const z = findBy(root, "Zones"); z.showHealth(z.zoneRows.find((r) => r.zone === "example.com")); await sleep(2500);
+  });
+  await shot("zones-health");
+  await run(async (root, findBy, call, sleep) => { findBy(root, "Zones").isHealthShown = false; await sleep(400); });
   await run(async (root, findBy, call, sleep) => {
     const z = findBy(root, "Zones"); z.showRemoveZone(z.zoneRows.find((r) => r.zone === "my-shop.net")); await sleep(900);
   });
@@ -261,9 +278,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const r = findBy(root, "Records"); r.zone = "2.0.192.in-addr.arpa"; await r.loadRecords(); await sleep(1200);
   });
   await shot("records-adopted");
+  // the reverse DNS check of that zone
+  await page.setViewportSize({ width: 1360, height: 1100 });
+  await run(async (root, findBy, call, sleep) => {
+    findBy(root, "Records").isPtrAuditShown = true; await sleep(3500);
+  });
+  await shot("records-ptr-audit");
+  await run(async (root, findBy, call, sleep) => { findBy(root, "Records").isPtrAuditShown = false; await sleep(400); });
+  await page.setViewportSize({ width: 1360, height: 900 });
 
   // ---- Settings
-  await page.setViewportSize({ width: 1360, height: 960 }); // snapshots and delegate modules
+  await page.setViewportSize({ width: 1360, height: 1280 }); // snapshots, delegates and health checks
   await run(async (root, findBy, call, sleep, nav) => { await nav("Settings"); await sleep(1200); });
   await shot("settings");
   await page.setViewportSize({ width: 1360, height: 900 });

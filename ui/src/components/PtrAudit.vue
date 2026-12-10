@@ -81,7 +81,9 @@
                   :title="$t('ptr_audit.help_' + f.status)"
                 />
               </td>
-              <td class="mono" :title="f.name">{{ f.address || f.name }}</td>
+              <td class="mono address" :title="f.name">
+                {{ f.address || f.name }}
+              </td>
               <td class="mono">{{ f.hosts.join(", ") || "-" }}</td>
               <td class="mono">
                 {{ f.ptr.join(", ") || "-" }}
@@ -242,6 +244,12 @@ export default {
   font-family: "IBM Plex Mono", monospace;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+}
+
+// an IPv4 address is never split; IPv6 may still wrap at a colon
+.address {
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .fix {
