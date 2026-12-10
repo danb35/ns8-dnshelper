@@ -12,8 +12,10 @@ who build, test or call dnshelper.
 
 ## Status
 
-The latest release is [0.8.2](https://github.com/danb35/ns8-dnshelper/releases/tag/0.8.2) (the first
-was [0.1.0](https://github.com/danb35/ns8-dnshelper/releases/tag/0.1.0)); see the
+The latest release is [0.8.2](https://github.com/danb35/ns8-dnshelper/releases/tag/0.8.2), and
+[0.9.0-testing.1](https://github.com/danb35/ns8-dnshelper/releases/tag/0.9.0-testing.1) is a testing
+release of 0.9.0 (offered by NethForge only with its testing switch on); the first release was
+[0.1.0](https://github.com/danb35/ns8-dnshelper/releases/tag/0.1.0). See the
 [releases](https://github.com/danb35/ns8-dnshelper/releases) for what changed. Every step of the
 build order in [DESIGN.md](DESIGN.md) is implemented: the module, its Go helper, actions,
 credential store, roles, policy, audit log, backup and restore, and the admin UI.
