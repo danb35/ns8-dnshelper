@@ -281,6 +281,7 @@
     "not_permitted": "Not allowed by the access rules",
     "zone_not_found": "Zone not found at the DNS host, or not managed here",
     "not_reverse_zone": "Not a reverse zone at a DNS host that takes PTR records",
+    "reverse_zone": "Automatic PTR records are set on the forward zone, not on a reverse zone",
     "auth_failed": "The DNS host rejected the credential, or it has no access to this zone",
     "unsupported": "This DNS host does not support that",
     "conflict": "That would leave the zone invalid",
@@ -499,6 +500,25 @@
     "orphans": "1 record was written by {modules}, which has been removed, and no installed module claims it. Delete it, or keep it as an ordinary record. | {count} records were written by {modules}, which have been removed, and no installed module claims them. Delete them, or keep them as ordinary records.",
     "stage_delete": "Add deleting it to pending changes | Add deleting them to pending changes",
     "keep": "Keep it | Keep them"
+  },
+  "auto_ptr": {
+    "tag": "Automatic PTR",
+    "tag_help": "When an A or AAAA record of this zone changes, by an administrator or a module, dnshelper updates its PTR record in the managed reverse zone.",
+    "turn_on": "Turn on automatic PTR records",
+    "turn_off": "Turn off automatic PTR records",
+    "turned_on_title": "Automatic PTR records on",
+    "turned_on": "When an A or AAAA record of {zone} changes, by you or a module, dnshelper updates its PTR record in the managed reverse zone. It never replaces a PTR record that points to another host.",
+    "turned_off_title": "Automatic PTR records off",
+    "turned_off": "Changes to {zone} no longer update PTR records.",
+    "cannot_change": "Cannot change automatic PTR records",
+    "form_note": "This zone has automatic PTR records: after saving (or applying, with Add to pending), dnshelper adds the PTR record of the address in its managed reverse zone where there is none, and moves it when the address changes.",
+    "delete_note": "This zone has automatic PTR records: dnshelper also deletes the PTR record of this address if it points to this host.",
+    "done": "PTR records updated in {zones}.",
+    "skipped": "The PTR record {name} in {zone} points to {ptr}, not {host}, and was left as it is.",
+    "error": "The PTR records in {zone} were not changed: {error}.",
+    "problems": "The record was changed. {problems} Check reverse DNS on the reverse zone to see what is left.",
+    "access_title": "Automatic PTR records",
+    "access_note": "Changes to A and AAAA records in {zones}, by any module allowed to make them, also update PTR records in the managed reverse zones, without a rule for those zones. dnshelper only adds a PTR record where there is none and only removes one that points to the host that lost the address."
   },
   "ptr_audit": {
     "button": "Check reverse DNS",

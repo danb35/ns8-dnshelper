@@ -590,6 +590,7 @@ def remove_zone(data):
         remove_snapshots(zone)
         remove_owners(zone)
         remove_health(zone)
+        remove_auto_ptr(zone)
     return {}
 
 
@@ -799,7 +800,11 @@ def _change(op):
         removing = op == 'delete-records'
         resp = _write(op, zone, req, [] if removing else data['records'], data['records'] if removing else [],
                       on_behalf_of=data.get('on_behalf_of', ''))
-        return {'dry_run': bool(resp.get('dry_run')), 'changes': resp['changes'], 'records': resp['records']}
+        out = {'dry_run': bool(resp.get('dry_run')), 'changes': resp['changes'], 'records': resp['records']}
+        ptr = auto_ptr(zone, resp, data.get('on_behalf_of', ''))
+        if ptr:
+            out['ptr'] = ptr
+        return out
     return handler
 
 
@@ -818,7 +823,11 @@ def apply_changes(data):
     req = _zone_request(zone)
     req.update(op='apply-changes', remove=remove, add=add, dry_run=bool(data.get('dry_run')))
     resp = _write('apply-changes', zone, req, add, remove, data.get('label', ''), data.get('on_behalf_of', ''))
-    return {'dry_run': bool(resp.get('dry_run')), 'changes': resp['changes'], 'records': resp['records']}
+    out = {'dry_run': bool(resp.get('dry_run')), 'changes': resp['changes'], 'records': resp['records']}
+    ptr = auto_ptr(zone, resp, data.get('on_behalf_of', ''))
+    if ptr:
+        out['ptr'] = ptr
+    return out
 
 
 # ---------------------------------------------------------------- settings
@@ -839,6 +848,7 @@ def load_settings():
     out = dict(DEFAULT_SETTINGS)
     out['delegates'] = []
     out['health'] = _health_settings(stored.get('health') if isinstance(stored, dict) else None)
+    out['auto_ptr'] = _auto_ptr_zones(stored.get('auto_ptr') if isinstance(stored, dict) else None)
     if isinstance(stored, dict):
         for k in DEFAULT_SETTINGS:
             v = stored.get(k)
@@ -879,6 +889,8 @@ def configure_module(data):
             settings['delegates'] = _normalize_delegates(data['delegates'])
         if 'health' in data:
             settings['health'] = _normalize_health(data['health'], settings['health'], _load_zones())
+        if 'auto_ptr' in data:
+            settings['auto_ptr'] = _normalize_auto_ptr(data['auto_ptr'], _load_zones())
         _write_private(_settings_path(), settings)
     for zone in _snapshot_zones():
         prune_snapshots(zone, managed=zone in _load_zones())
@@ -1482,6 +1494,140 @@ def audit_ptr(data):
     findings.sort(key=lambda f: (AUDIT_ORDER.index(f['status']), f['address'] or f['name']))
     counts = {s: sum(1 for f in findings if f['status'] == s) for s in AUDIT_ORDER}
     return {'zone': rz, 'findings': findings, 'counts': counts, 'errors': errors}
+
+
+# ---------------------------------------------------------------- automatic PTR records
+
+# auto_ptr (settings.json): forward zones whose A and AAAA changes also update
+# the PTR records in the managed reverse zones, whoever made them (DESIGN.md,
+# Reverse DNS, part 2). Stricter than the Records page: a PTR is added only
+# where there is none, and removed only when it points to the host that lost
+# the address. The forward change stands whatever happens to the reverse one.
+
+AUTO_PTR_LABEL = 'Automatic PTR for %s'
+
+
+def _auto_ptr_zones(stored):
+    if not isinstance(stored, list):
+        return []
+    return sorted({z for z in stored if isinstance(z, str) and ZONE_RE.match(z) and not z.endswith('.arpa')})
+
+
+def _zone_delegate(zone, zones):
+    try:
+        return _delegated_to(_load_credential(zones[zone]['credential']))
+    except Exception:
+        return ''
+
+
+def _normalize_auto_ptr(values, zones):
+    out = set()
+    for z in values:
+        name = normalize_zone(z)
+        if name not in zones:
+            raise ActionError('auto_ptr', 'zone_not_found', name)
+        if name.endswith('.arpa'):
+            raise ActionError('auto_ptr', 'reverse_zone', name, 'automatic PTR records are set for forward zones')
+        if _zone_delegate(name, zones):
+            raise ActionError('auto_ptr', 'delegated', name,
+                              'zone %s belongs to %s: take its credential over first' % (name, _zone_delegate(name, zones)))
+        out.add(name)
+    return sorted(out)
+
+
+def remove_auto_ptr(zone):
+    """remove-zone: the zone leaves the auto_ptr list."""
+    settings = load_settings()
+    if zone in settings['auto_ptr']:
+        settings['auto_ptr'].remove(zone)
+        _write_private(_settings_path(), settings)
+
+
+def _address_records(records, zone):
+    """{(host, type, address): ttl} of the A and AAAA records among records,
+    without wildcard names."""
+    out = {}
+    for r in records:
+        if r.get('type') not in ('A', 'AAAA') or '*' in r.get('name', ''):
+            continue
+        if not reverse_name(r['type'], r.get('data', '')):
+            continue
+        addr = str(ipaddress.ip_address(r['data'].strip()))
+        out[(_host(_absolute(r['name'], zone)), r['type'], addr)] = r.get('ttl', 0)
+    return out
+
+
+def auto_ptr(zone, resp, on_behalf_of=''):
+    """After a successful write to zone: update the PTR records its address
+    changes call for. Returns the 'ptr' output, or None when nothing was due."""
+    if resp.get('dry_run') or zone not in load_settings()['auto_ptr']:
+        return None
+    zones = _load_zones()
+    if zone not in zones or _zone_delegate(zone, zones):
+        return None
+    added = _address_records(resp['changes'].get('add', []), zone)
+    removed = _address_records(resp['changes'].get('remove', []), zone)
+    # a record removed and added again with the same address is no change (a TTL edit)
+    added, removed = ({k: v for k, v in a.items() if k not in b} for a, b in ((added, removed), (removed, added)))
+    if not added and not removed:
+        return None
+    reverse = _reverse_zones()
+    plans = {}  # reverse zone -> {'remove': [(rev, host)], 'add': [(rev, host, address, ttl)]}
+    for (host, rtype, addr), _ in sorted(removed.items()):
+        rev = reverse_name(rtype, addr)
+        rz = _zone_of(rev, reverse)
+        if rz:
+            plans.setdefault(rz, {'remove': [], 'add': []})['remove'].append((rev, host))
+    for (host, rtype, addr), ttl in sorted(added.items()):
+        rev = reverse_name(rtype, addr)
+        rz = _zone_of(rev, reverse)
+        if rz:
+            plans.setdefault(rz, {'remove': [], 'add': []})['add'].append((rev, host, addr, ttl))
+    if not plans:
+        return None
+    out = {'changed': [], 'skipped': [], 'errors': []}
+    for rz in sorted(plans):
+        try:
+            current = _read_zone(rz)
+        except ActionError as e:
+            out['errors'].append({'zone': rz, 'error': e.entry['error']})
+            continue
+        except HelperFailure:
+            out['errors'].append({'zone': rz, 'error': 'provider_error'})
+            continue
+        ptrs = {}
+        for r in current:
+            if r['type'] == 'PTR':
+                ptrs.setdefault(_absolute(r['name'], rz), []).append(r)
+        remove, add = [], []
+        for rev, host in plans[rz]['remove']:
+            for p in ptrs.get(rev, []):
+                if _host(p['data']) == host and p not in remove:
+                    remove.append(p)
+        for rev, host, addr, ttl in plans[rz]['add']:
+            left = [p['data'] for p in ptrs.get(rev, []) if p not in remove]
+            left += [a['data'] for a in add if _absolute(a['name'], rz) == rev]
+            if not left:
+                add.append({'name': _relative(rev, rz), 'type': 'PTR', 'ttl': ttl, 'data': host + '.'})
+            elif any(_host(v) != host for v in left):
+                out['skipped'].append({'zone': rz, 'name': _relative(rev, rz), 'address': addr, 'host': host,
+                                       'reason': 'points_elsewhere', 'ptr': left})
+        if not remove and not add:
+            continue
+        req = _zone_request(rz)
+        req.update(op='apply-changes', remove=remove, add=add, dry_run=False)
+        try:
+            done = _write('apply-changes', rz, req, add, remove, AUTO_PTR_LABEL % zone, on_behalf_of)
+        except ActionError as e:
+            out['errors'].append({'zone': rz, 'error': e.entry['error']})
+            continue
+        except HelperFailure:
+            out['errors'].append({'zone': rz, 'error': 'provider_error'})
+            continue
+        out['changed'].append({'zone': rz, 'add': done['changes']['add'], 'remove': done['changes']['remove']})
+    if not (out['changed'] or out['skipped'] or out['errors']):
+        return None
+    return out
 
 
 # ---------------------------------------------------------------- zone health checks
@@ -2484,6 +2630,12 @@ def audit_line(action, data, result, outcome, error=None):
     if result and 'changes' in result:
         f.append(('add', [_brief(r) for r in result['changes']['add']]))
         f.append(('remove', [_brief(r) for r in result['changes']['remove']]))
+    if result and result.get('ptr'):
+        ptr = result['ptr']
+        f.append(('ptr', {'changed': [{'zone': c['zone'], 'add': [_brief(r) for r in c['add']],
+                                       'remove': [_brief(r) for r in c['remove']]} for c in ptr['changed']],
+                          'skipped': ['%s %s' % (x['zone'], x['name']) for x in ptr['skipped']],
+                          'errors': ['%s %s' % (x['zone'], x['error']) for x in ptr['errors']]}))
     elif action in ('append-records', 'set-records', 'delete-records'):
         f.append(('requested', [_requested(r) for r in data.get('records', [])]))
     elif action == 'apply-changes':

@@ -568,6 +568,12 @@
             />
             <p class="ptr-note">{{ $t("ptr.separate") }}</p>
           </div>
+          <p
+            v-if="autoPtr && isAddress(formDraft || current)"
+            class="ptr-note mg-bottom-md"
+          >
+            {{ $t("auto_ptr.form_note") }}
+          </p>
           <NsInlineNotification
             v-if="error.save"
             kind="error"
@@ -633,6 +639,9 @@
           />
           <p class="ptr-note">{{ $t("ptr.separate") }}</p>
         </div>
+        <p v-if="autoPtr && isAddress(current)" class="ptr-note mg-bottom-md">
+          {{ $t("auto_ptr.delete_note") }}
+        </p>
         <NsInlineNotification
           v-if="ownerOf(current)"
           kind="warning"
@@ -692,7 +701,7 @@ import {
 import Time20 from "@carbon/icons-vue/es/time/20";
 import DataCheck20 from "@carbon/icons-vue/es/data--check/20";
 import { displayName, toUnicode } from "../lib/records";
-import { pointsTo, ptrTarget } from "../lib/reverse";
+import { mergePtrResults, pointsTo, ptrTarget } from "../lib/reverse";
 
 function hostOfRecord(r, zone) {
   return (r.name === "@" ? zone : `${r.name}.${zone}`) + ".";
@@ -730,6 +739,8 @@ export default {
       urlCheckInterval: null,
       zones: [],
       zoneInfo: {}, // zone -> { provider }
+      // zones whose A and AAAA changes dnshelper follows with PTR records
+      autoPtrZones: [],
       providers: [],
       zone: "",
       records: [],
@@ -813,11 +824,17 @@ export default {
         return z.endsWith(".arpa") && p && p.types.includes("PTR");
       });
     },
+    // dnshelper updates the PTR records itself: the page offers none
+    autoPtr() {
+      return this.autoPtrZones.includes(this.zone);
+    },
     newPtr() {
-      return ptrTarget(this.formDraft, this.zone, this.reverseZones);
+      return this.autoPtr
+        ? null
+        : ptrTarget(this.formDraft, this.zone, this.reverseZones);
     },
     oldPtr() {
-      return this.current
+      return this.current && !this.autoPtr
         ? ptrTarget(this.current, this.zone, this.reverseZones)
         : null;
     },
@@ -921,6 +938,7 @@ export default {
           credProvider[c.id] = c.provider;
         }
         this.zones = config.zones.map((z) => z.zone).sort();
+        this.autoPtrZones = config.settings.auto_ptr || [];
         this.zoneInfo = {};
         for (const z of config.zones) {
           this.zoneInfo[z.zone] = { provider: credProvider[z.credential] };
@@ -1081,6 +1099,49 @@ export default {
       } catch (err) {
         return [];
       }
+    },
+    isAddress(r) {
+      return !!r && (r.type === "A" || r.type === "AAAA");
+    },
+    /**
+     * What dnshelper did to PTR records after a write (auto_ptr): added to
+     * the notice, and what it left alone or could not do as a warning.
+     */
+    showAutoPtr(ptr) {
+      if (!ptr) {
+        return;
+      }
+      if (ptr.changed.length) {
+        const zones = [...new Set(ptr.changed.map((c) => c.zone))].join(", ");
+        this.notice = {
+          ...this.notice,
+          text:
+            (this.notice.text ? this.notice.text + " " : "") +
+            this.$t("auto_ptr.done", { zones }),
+        };
+      }
+      const problems = ptr.skipped
+        .map((s) =>
+          this.$t("auto_ptr.skipped", {
+            name: s.name,
+            zone: s.zone,
+            ptr: s.ptr.join(", "),
+            host: s.host,
+          })
+        )
+        .concat(
+          ptr.errors.map((e) =>
+            this.$t("auto_ptr.error", {
+              zone: e.zone,
+              error: this.$te("dns_error." + e.error)
+                ? this.$t("dns_error." + e.error)
+                : e.error,
+            })
+          )
+        );
+      this.ptrWarning = problems.length
+        ? this.$t("auto_ptr.problems", { problems: problems.join(" ") })
+        : "";
     },
     /** apply-changes on reverse zones; returns a warning text or "". */
     async applyPtr(plans, host) {
@@ -1280,7 +1341,7 @@ export default {
       this.stageChanges(changes.map((c) => ({ ...c, old: this.plain(c.old) })));
       this.isFindShown = false;
     },
-    onApplied({ applied, complete }) {
+    onApplied({ applied, complete, ptr }) {
       const done = new Set(applied);
       this.pending = this.pending.filter((c) => !done.has(c));
       if (complete) {
@@ -1292,6 +1353,7 @@ export default {
           }),
         };
       }
+      this.showAutoPtr(mergePtrResults(ptr || []));
       this.loadRecords();
     },
     async reloadFromReview() {
@@ -1335,12 +1397,13 @@ export default {
       }
       const old = this.current;
       this.loading.save = true;
+      let out = null;
       try {
         if (old) {
           // one change: the old record must still be there, or nothing is
           // done (error "stale"). No TTL: a DNS host may store a different
           // one from the one asked for.
-          await this.callAction("apply-changes", {
+          out = await this.callAction("apply-changes", {
             data: {
               zone: this.zone,
               remove: [{ name: old.name, type: old.type, data: old.data }],
@@ -1348,7 +1411,7 @@ export default {
             },
           });
         } else {
-          await this.callAction("append-records", {
+          out = await this.callAction("append-records", {
             data: { zone: this.zone, records: [record] },
           });
         }
@@ -1372,6 +1435,7 @@ export default {
                 type: record.type,
               }),
             };
+        this.showAutoPtr(out && out.ptr);
         await this.loadRecords();
       } catch (err) {
         this.error.save = this.errorText(err);
@@ -1390,7 +1454,9 @@ export default {
       this.current = row;
       this.error.remove = "";
       this.deletePtr = { wanted: true, records: [], target: null };
-      const t = ptrTarget(row, this.zone, this.reverseZones);
+      const t = this.autoPtr
+        ? null
+        : ptrTarget(row, this.zone, this.reverseZones);
       if (t) {
         this.lookupPtr(t).then((found) => {
           if (this.current === row) {
@@ -1410,7 +1476,7 @@ export default {
       this.error.remove = "";
       try {
         // no TTL: a DNS host may store a different one from the one asked for
-        await this.callAction("delete-records", {
+        const out = await this.callAction("delete-records", {
           data: {
             zone: this.zone,
             records: [{ name: r.name, type: r.type, data: r.data }],
@@ -1429,6 +1495,7 @@ export default {
           title: this.$t("records.removed_title"),
           text: this.$t("records.removed", { name: r.name, type: r.type }),
         };
+        this.showAutoPtr(out && out.ptr);
         await this.loadRecords();
       } catch (err) {
         this.error.remove = this.errorText(err);

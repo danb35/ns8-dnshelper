@@ -33,6 +33,15 @@
           >
             org.nethserver.authorizations=dnshelper@cluster:dnswriter
           </NsCodeSnippet>
+          <NsInlineNotification
+            v-if="autoPtrZones.length"
+            kind="info"
+            :title="$t('auto_ptr.access_title')"
+            :description="
+              $t('auto_ptr.access_note', { zones: autoPtrZones.join(', ') })
+            "
+            :showCloseButton="false"
+          />
           <NsButton
             kind="primary"
             :icon="Add20"
@@ -211,6 +220,8 @@ export default {
       urlCheckInterval: null,
       rules: [],
       zoneNames: [],
+      // zones whose address changes also update PTR records (auto_ptr)
+      autoPtrZones: [],
       modules: [],
       page: [],
       editing: null,
@@ -256,6 +267,7 @@ export default {
         ]);
         this.rules = policy.rules;
         this.zoneNames = config.zones.map((z) => z.zone);
+        this.autoPtrZones = config.settings.auto_ptr || [];
       } catch (err) {
         this.error.load = this.errorText(err);
       }

@@ -422,6 +422,25 @@ the A and AAAA records:
 **Add to pending changes** puts the ticked fixes in the pending changes, to review and apply as
 any other change. The check itself changes nothing.
 
+#### Automatic PTR records
+
+On the **Zones** page, **Turn on automatic PTR records** in a zone's menu makes dnshelper follow
+every change to the zone's A and AAAA records with its PTR record, whoever makes the change: you
+on the Records page (also with pending changes, imports and reverts) or another module through
+its rules. The zone then carries an **Automatic PTR** tag, and the Records page no longer offers
+the PTR itself. dnshelper is careful here:
+
+- it adds a PTR only where the address has none;
+- it deletes a PTR only when it points to the host that lost the address (so a changed address or
+  a renamed host takes its PTR along);
+- it never replaces a PTR that points to another host: that change is skipped, and the page says
+  so after saving.
+
+The record is saved even when the PTR cannot be changed; **Check reverse DNS** finds what was left.
+Modules need no rule for the reverse zone for this, which the **Access** page points out.
+Automatic PTR records are not available for reverse zones themselves, nor for zones a delegate
+module added.
+
 ### Checking that a change has reached the name servers
 
 **Check propagation**, in a record's menu, asks each of the zone's name servers directly what it

@@ -98,6 +98,24 @@ export function pointsTo(data, host) {
 }
 
 /**
+ * The automatic PTR results ("ptr" in the output of a write to a zone with
+ * auto_ptr) of several writes as one, or null when there were none.
+ */
+export function mergePtrResults(results) {
+  const out = { changed: [], skipped: [], errors: [] };
+  for (const r of results) {
+    if (r) {
+      out.changed = out.changed.concat(r.changed || []);
+      out.skipped = out.skipped.concat(r.skipped || []);
+      out.errors = out.errors.concat(r.errors || []);
+    }
+  }
+  return out.changed.length || out.skipped.length || out.errors.length
+    ? out
+    : null;
+}
+
+/**
  * Where the PTR of an address record lives: { zone, name, host } or null
  * when no managed reverse zone holds it (or the name is a wildcard).
  * reverseZones: managed zone names that can hold PTR records.

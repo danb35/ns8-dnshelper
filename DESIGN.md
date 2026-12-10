@@ -1037,7 +1037,7 @@ with an optional expected value. These matter more for mail than the zone-wide c
 
 ## Reverse DNS: audit and automatic PTR records
 
-Status: part 1 (the audit) implemented (issue #144); part 2 is design only. Origin: forum topic 28774, post 45 (2026-12-08), and post 48, which
+Status: implemented (issue #144), both parts. Origin: forum topic 28774, post 45 (2026-12-08), and post 48, which
 put the read-only audit first. Decisions (2026-12-10): the audit runs per reverse zone from the
 Records page; automatic writes are stricter than the Records page; the audit offers to delete
 stale PTR records, unticked.
@@ -1130,6 +1130,17 @@ a module's writes, imports and reverts leave PTR records as they were.
 - **Records page.** In an opted-in zone, the Add, Edit and Delete dialogs drop their own PTR
   offer and say that dnshelper updates the PTR, so it is not written twice; the result (and any
   skipped PTR) is shown after saving.
+- As built (`dnshelper_lib.auto_ptr`):
+  - `ptr` is `{"changed": [{"zone", "add", "remove"}], "skipped": [{"zone", "name", "address",
+    "host", "reason", "ptr"}], "errors": [{"zone", "error"}]}`: a list of errors, since one write
+    can touch several reverse zones (IPv4 and IPv6). It is left out when nothing was due.
+  - The reverse zone is read once per write, under no lock, then written with strict removes: a
+    PTR changed in between fails that zone's write with `stale`, reported in `errors`.
+  - Removing a zone drops it from `auto_ptr`; `sync-powerdns` removing an adopted zone does not, so
+    a zone adopted again keeps the setting.
+  - A delegated zone in the list (only by editing `settings.json` by hand) gets no PTR records.
+  - Review and apply collects `ptr` from each group it applies. The dry run before it shows only
+    the forward change: PTR records are worked out after the write.
 
 ### Build order
 
