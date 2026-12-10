@@ -97,6 +97,7 @@ Each action has `validate-input.json` and `validate-output.json` under `imageroo
 | Zone files (admin) | `export-zone`, `import-zone` (plans only) |
 | Record owners | `list-owners`: which modules wrote which record (modules too, limited to what they may read); `release-records` (admin): keep records of removed modules |
 | Propagation | `check-propagation`: what each authoritative name server serves for a name and type (modules too, for what they may read) |
+| Reverse DNS (admin) | `audit-ptr`: the PTR records of a managed reverse zone against the A and AAAA records of every managed zone, with fixes to apply; writes nothing |
 | Zone health | `get-zone-health`, `watch-records`, `unwatch-records` (modules too, for what they may read); see [Zone health checks](#zone-health-checks) |
 | UI convention | `configure-module` (snapshot retention, delegates, health checks), `get-configuration` |
 

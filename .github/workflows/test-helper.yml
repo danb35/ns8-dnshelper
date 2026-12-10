@@ -6,12 +6,14 @@ on:
       - 'helper/**'
       - 'imageroot/pypkg/**'
       - 'tests/unit/**'
+      - 'ui/src/lib/reverse.js'
       - '.github/workflows/test-helper.yml'
   pull_request:
     paths:
       - 'helper/**'
       - 'imageroot/pypkg/**'
       - 'tests/unit/**'
+      - 'ui/src/lib/reverse.js'
       - '.github/workflows/test-helper.yml'
 
 permissions:

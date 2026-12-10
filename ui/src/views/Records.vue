@@ -122,9 +122,19 @@
               :icon="CloudUpload20"
               :disabled="loading.zones || loading.records || !zone"
               @click="isImportShown = true"
-              class="mg-bottom-md"
+              class="mg-bottom-md mg-right-sm"
             >
               {{ $t("import.button") }}
+            </NsButton>
+            <NsButton
+              v-if="reverseZones.includes(zone)"
+              kind="tertiary"
+              :icon="DataCheck20"
+              :disabled="loading.zones || loading.records"
+              @click="isPtrAuditShown = true"
+              class="mg-bottom-md"
+            >
+              {{ $t("ptr_audit.button") }}
             </NsButton>
           </cv-column>
         </cv-row>
@@ -426,6 +436,12 @@
       :record="propagationRecord"
       @hide="isPropagationShown = false"
     />
+    <PtrAudit
+      :isShown="isPtrAuditShown"
+      :zone="zone"
+      @hide="isPtrAuditShown = false"
+      @stage="stageFromAudit"
+    />
     <ImportZone
       :isShown="isImportShown"
       :zone="zone"
@@ -663,6 +679,7 @@ import PendingChanges from "../components/PendingChanges";
 import ReviewChanges from "../components/ReviewChanges";
 import FindReplace from "../components/FindReplace";
 import ImportZone from "../components/ImportZone";
+import PtrAudit from "../components/PtrAudit";
 import PropagationCheck from "../components/PropagationCheck";
 import {
   ownerKey,
@@ -673,6 +690,7 @@ import {
   watchersOf,
 } from "../lib/pending";
 import Time20 from "@carbon/icons-vue/es/time/20";
+import DataCheck20 from "@carbon/icons-vue/es/data--check/20";
 import { displayName, toUnicode } from "../lib/records";
 import { pointsTo, ptrTarget } from "../lib/reverse";
 
@@ -691,6 +709,7 @@ export default {
     ReviewChanges,
     FindReplace,
     ImportZone,
+    PtrAudit,
     PropagationCheck,
   },
   mixins: [
@@ -743,11 +762,13 @@ export default {
       isReviewShown: false,
       isFindShown: false,
       isImportShown: false,
+      isPtrAuditShown: false,
       isPropagationShown: false,
       propagationRecord: null,
       isTtlShown: false,
       ttlValue: "",
       Time20,
+      DataCheck20,
       notice: { title: "", text: "" },
       loading: {
         zones: true,
@@ -1229,6 +1250,12 @@ export default {
       }
       this.stageChanges(setTtl(this.selectedRecords.map(this.plain), ttl));
       this.isTtlShown = false;
+    },
+    stageFromAudit(changes) {
+      this.stageChanges(
+        changes.map((c) => (c.old ? { ...c, old: this.plain(c.old) } : c))
+      );
+      this.isPtrAuditShown = false;
     },
     stageFromImport(changes) {
       this.stageChanges(

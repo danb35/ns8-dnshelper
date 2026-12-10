@@ -1,0 +1,24 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "audit-ptr input",
+    "$id": "http://nethserver.org/json-schema/task/input/dnshelper/audit-ptr",
+    "description": "Compare the PTR records of a managed reverse zone with the A and AAAA records of every managed forward zone (administrators only). Reads every managed zone from its DNS host; writes nothing.",
+    "examples": [
+        {
+            "zone": "2.0.192.in-addr.arpa"
+        }
+    ],
+    "type": "object",
+    "required": [
+        "zone"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "zone": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 253,
+            "description": "A managed reverse zone, under in-addr.arpa or ip6.arpa"
+        }
+    }
+}

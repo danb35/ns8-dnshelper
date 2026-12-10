@@ -6,6 +6,12 @@
 // reverse zone it falls in, and the host name it should point to. See
 // DESIGN.md, Records editor: Linked PTR records.
 
+// a decimal octet without leading zero (010 could be read as octal), as
+// Python's ipaddress module wants it: the backend computes the same names
+function isOctet(x) {
+  return /^(0|[1-9]\d{0,2})$/.test(x) && Number(x) <= 255;
+}
+
 /** The eight 16-bit groups of an IPv6 address, or null. */
 export function expandIPv6(address) {
   let s = (address || "").trim().toLowerCase();
@@ -13,10 +19,10 @@ export function expandIPv6(address) {
   // an IPv4 tail (::ffff:192.0.2.1) is two groups
   const v4 = s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
   if (v4) {
-    const o = v4[2].split(".").map(Number);
-    if (o.some((x) => x > 255)) {
+    if (!v4[2].split(".").every(isOctet)) {
       return null;
     }
+    const o = v4[2].split(".").map(Number);
     tail = [
       ((o[0] << 8) | o[1]).toString(16),
       ((o[2] << 8) | o[3]).toString(16),
@@ -49,10 +55,7 @@ export function reverseName(type, address) {
   const a = (address || "").trim();
   if (type === "A") {
     const o = a.split(".");
-    if (
-      o.length !== 4 ||
-      o.some((x) => !/^\d{1,3}$/.test(x) || Number(x) > 255)
-    ) {
+    if (o.length !== 4 || !o.every(isOctet)) {
       return "";
     }
     return o.map(Number).reverse().join(".") + ".in-addr.arpa";
