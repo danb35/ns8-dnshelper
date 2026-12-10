@@ -319,6 +319,17 @@
                       class="mg-left-sm"
                     />
                     <NsTag
+                      v-if="watchersOf(row).length"
+                      :label="
+                        $t('watches.tag', {
+                          modules: watchersOf(row).join(', '),
+                        })
+                      "
+                      :title="watchHelp(row)"
+                      kind="cool-gray"
+                      class="mg-left-sm"
+                    />
+                    <NsTag
                       v-if="orphanOf(row)"
                       :label="
                         $t('owners.orphan_tag', { module: orphanOf(row) })
@@ -483,6 +494,13 @@
             :description="$t('owners.warning', { module: ownerOf(current) })"
             :showCloseButton="false"
           />
+          <NsInlineNotification
+            v-if="watchersOf(current).length"
+            kind="warning"
+            :title="$t('watches.warning_title')"
+            :description="watchWarning(current)"
+            :showCloseButton="false"
+          />
           <RecordForm
             v-if="isFormShown"
             :key="formKey"
@@ -607,6 +625,13 @@
           :showCloseButton="false"
         />
         <NsInlineNotification
+          v-if="watchersOf(current).length"
+          kind="warning"
+          :title="$t('watches.warning_title')"
+          :description="watchWarning(current)"
+          :showCloseButton="false"
+        />
+        <NsInlineNotification
           v-if="error.remove"
           kind="error"
           :title="$t('action.delete-records')"
@@ -645,6 +670,7 @@ import {
   setTtl,
   stage,
   touchedKeys,
+  watchersOf,
 } from "../lib/pending";
 import Time20 from "@carbon/icons-vue/es/time/20";
 import { displayName, toUnicode } from "../lib/records";
@@ -690,6 +716,10 @@ export default {
       records: [],
       // ownerKey -> "module/<id>", for records a module wrote
       owners: {},
+      // the zone's watched records (get-zone-health), and whether its
+      // health checks are on
+      watches: [],
+      watchesEnabled: false,
       page: [],
       current: null,
       isFormShown: false,
@@ -912,6 +942,7 @@ export default {
         });
         this.records = out.records.slice().sort(this.compareRecords);
         this.loadOwners();
+        this.loadWatches();
         // a selected record may be gone
         const keys = new Set(this.records.map(recordKey));
         this.selected = this.selected.filter((k) => keys.has(k));
@@ -935,6 +966,39 @@ export default {
       } catch (err) {
         this.owners = {};
       }
+    },
+    // which modules watch which records; the page works without it
+    async loadWatches() {
+      const zone = this.zone;
+      try {
+        const out = await this.callAction("get-zone-health", {
+          data: { zone },
+        });
+        const z = out.zones.find((x) => x.zone === zone);
+        if (zone === this.zone) {
+          this.watches = z ? z.records : [];
+          this.watchesEnabled = !!(z && z.enabled);
+        }
+      } catch (err) {
+        this.watches = [];
+        this.watchesEnabled = false;
+      }
+    },
+    // the modules watching a record for health checks
+    watchersOf(r) {
+      return r ? watchersOf(this.watches, r) : [];
+    },
+    watchHelp(r) {
+      const modules = this.watchersOf(r).join(", ");
+      return (
+        this.$t("watches.tag_help", { modules }) +
+        (this.watchesEnabled ? "" : " " + this.$t("watches.checks_off"))
+      );
+    },
+    watchWarning(r) {
+      return this.$t("watches.warning", {
+        modules: this.watchersOf(r).join(", "),
+      });
     },
     // the modules that wrote a record and are still installed, or ""
     ownerOf(r) {
