@@ -430,7 +430,9 @@ check and when it last ran:
 - **DNSSEC keys match the parent**: if the zone is signed, the DS record at the parent matches one
   of its keys. When none does, resolvers that check DNSSEC refuse the whole zone.
 - **Watched records**: records other modules asked dnshelper to watch, such as a mail module's MX
-  and SPF records.
+  and SPF records. On the **Records** page these carry a tag such as **watched by mail1**, and
+  editing or deleting one shows a warning: the check may then fail, and the module may treat the
+  zone as broken.
 
 The checks never use your DNS host's API. A status changes only after several checks in a row
 agree, so a single lost answer raises no alarm. When the node itself cannot reach DNS, nothing is

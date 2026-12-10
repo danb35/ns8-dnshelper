@@ -498,6 +498,13 @@
     "stage_delete": "Add deleting it to pending changes | Add deleting them to pending changes",
     "keep": "Keep it | Keep them"
   },
+  "watches": {
+    "tag": "watched by {modules}",
+    "tag_help": "Watched by {modules} in the zone's health checks.",
+    "checks_off": "Health checks are off for this zone, so it is not checked now.",
+    "warning_title": "Watched record",
+    "warning": "Watched by {modules} in the zone's health checks. If you change or delete it, the check may fail, and a module watching it may treat the zone as broken."
+  },
   "view": {
     "types": "Types",
     "all_types": "All types",

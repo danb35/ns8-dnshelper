@@ -1019,6 +1019,8 @@ with an optional expected value. These matter more for mail than the zone-wide c
 - Status page: a notification when a zone is `failed`; the node's DNS reachability.
 - Settings page: interval and threshold.
 - Records page: watched records are tagged with the modules that watch them, as owners are.
+  As built: the page reads the zone's watches from `get-zone-health`; a watch without a value tags
+  every record of that name and type. The Edit and Delete dialogs warn that the check may fail.
 
 ### Out of scope
 

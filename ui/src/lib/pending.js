@@ -36,6 +36,31 @@ export function ownerKey(r) {
   return [(r.name || "").toLowerCase(), r.type, data].join("|");
 }
 
+/**
+ * The modules watching a record for health checks: the callers of every
+ * watch (from get-zone-health) on its name and type whose expected value is
+ * empty (any value) or this record's value. Without the "module/" prefix.
+ */
+export function watchersOf(watches, r) {
+  const key = ownerKey(r);
+  const out = [];
+  for (const w of watches || []) {
+    const match = w.data
+      ? ownerKey(w) === key
+      : (w.name || "").toLowerCase() === (r.name || "").toLowerCase() &&
+        w.type === r.type;
+    if (match) {
+      for (const c of w.callers || []) {
+        const m = c.replace(/^module\//, "");
+        if (!out.includes(m)) {
+          out.push(m);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** The keys of the existing records a list of changes touches. */
 export function touchedKeys(changes) {
   const keys = {};
