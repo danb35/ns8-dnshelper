@@ -409,6 +409,8 @@ To check a whole reverse zone, choose it on the **Records** page and press **Che
 DNS**. dnshelper reads every zone it manages from its DNS host and compares the PTR records with
 the A and AAAA records:
 
+![Check reverse DNS](images/records-ptr-audit.png)
+
 - **Missing**: a host has the address but there is no PTR. The fix adds it.
 - **Different**: the PTR points to another host. The fix points it to the host with the address.
 - **Stale**: the PTR points to a host in a managed zone that no longer has the address. The fix
@@ -457,6 +459,8 @@ dnshelper can check your zones on a schedule, from this node. In a zone's menu o
 page, **Turn on health checks** starts them; the **Health** column then shows **OK**, **Warning**,
 **Failed** or **Unknown** (not enough checks yet). **Health checks**, in the same menu, shows each
 check and when it last ran:
+
+![The health checks of a zone](images/zones-health.png)
 
 - **Delegation from the parent zone**: the parent zone (for `example.com`, the `com` servers)
   points to the zone's name servers, and to the same ones the zone lists.
