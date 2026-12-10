@@ -40,6 +40,7 @@ import datetime
 import fcntl
 import fnmatch
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -1293,6 +1294,196 @@ def check_propagation(data):
             'servers_from': resp.get('servers_from', ''), 'servers': resp.get('servers') or []}
 
 
+# ---------------------------------------------------------------- reverse DNS
+
+# The audit of PTR records against the managed A and AAAA records (DESIGN.md,
+# Reverse DNS). Reverse names agree with ui/src/lib/reverse.js: the cases in
+# tests/unit/reverse_cases.json are checked against both.
+
+AUDIT_WORKERS = 4
+AUDIT_ORDER = ('different', 'missing', 'stale', 'shared', 'unknown', 'unmanaged', 'ok')
+
+
+def reverse_name(rtype, address):
+    """The PTR owner name of an A or AAAA record's address, without final
+    dot, or '' when the address does not fit the type."""
+    a = (address or '').strip()
+    if '%' in a:  # a scope (fe80::1%eth0) is not part of an address record
+        return ''
+    try:
+        ip = ipaddress.ip_address(a)
+    except ValueError:  # also an IPv4 part with a leading zero (010): octal or not
+        return ''
+    if (rtype, ip.version) not in (('A', 4), ('AAAA', 6)):
+        return ''
+    return ip.reverse_pointer
+
+
+def address_of(name):
+    """The address a reverse name stands for, or '' (a partial name, or not
+    a reverse name)."""
+    labels = name.lower().split('.')
+    if labels[-2:] == ['in-addr', 'arpa'] and len(labels) == 6:
+        try:
+            return str(ipaddress.IPv4Address('.'.join(reversed(labels[:4]))))
+        except ValueError:
+            return ''
+    if labels[-2:] == ['ip6', 'arpa'] and len(labels) == 34 and all(re.match(r'^[0-9a-f]$', x) for x in labels[:32]):
+        nibbles = ''.join(reversed(labels[:32]))
+        return str(ipaddress.IPv6Address(int(nibbles, 16)))
+    return ''
+
+
+def _host(s):
+    return (s or '').strip().lower().rstrip('.')
+
+
+def _absolute(name, zone):
+    return zone if name == '@' else '%s.%s' % (name.lower(), zone)
+
+
+def _relative(name, zone):
+    return '@' if name == zone else name[:-(len(zone) + 1)]
+
+
+def _zone_of(name, zones):
+    """The longest of zones that contains name, or ''."""
+    best = ''
+    for z in zones:
+        if (name == z or name.endswith('.' + z)) and len(z) > len(best):
+            best = z
+    return best
+
+
+def _reverse_zones():
+    """Managed zones under .arpa whose DNS host takes PTR records."""
+    zones = _load_zones()
+    arpa = [z for z in zones if z.endswith('.arpa')]
+    if not arpa:
+        return []
+    providers = _providers()
+    out = []
+    for z in arpa:
+        try:
+            prov = _load_credential(zones[z]['credential'])['provider']
+        except Exception:
+            continue
+        if 'PTR' in (providers.get(prov) or {}).get('types', []):
+            out.append(z)
+    return sorted(out)
+
+
+def _read_zone(zone):
+    req = _zone_request(zone)
+    req['op'] = 'get-records'
+    return call_helper(req)['records']
+
+
+def _read_zones(zones):
+    """{zone: records} for the zones that could be read, and the errors of
+    the others. Never says why beyond the error code: messages may echo what
+    a DNS host sent."""
+    from concurrent.futures import ThreadPoolExecutor
+    records, errors = {}, []
+
+    def one(z):
+        try:
+            return z, _read_zone(z), None
+        except ActionError as e:
+            return z, None, e.entry['error']
+        except HelperFailure:
+            return z, None, 'provider_error'
+
+    with ThreadPoolExecutor(max_workers=AUDIT_WORKERS) as pool:
+        for z, recs, err in pool.map(one, sorted(zones)):
+            if err:
+                errors.append({'zone': z, 'error': err})
+            else:
+                records[z] = recs
+    return records, errors
+
+
+def audit_ptr(data):
+    """Compare the PTR records of a managed reverse zone with the A and AAAA
+    records of every managed forward zone. Reads only; writes nothing. The
+    findings carry the fix the Records page offers (ticked or not)."""
+    _refuse_modules()
+    rz = _managed_zone(data)
+    reverse = _reverse_zones()
+    if rz not in reverse:
+        raise ActionError('zone', 'not_reverse_zone', rz,
+                          'not a reverse zone (under .arpa) at a DNS host that takes PTR records')
+    forward = [z for z in _load_zones() if not z.endswith('.arpa')]
+    read, errors = _read_zones(forward + [rz])
+    errors = [e for e in errors if e['zone'] != rz]
+    if rz not in read:
+        # the zone under audit must be readable: its error, as for any read
+        read[rz] = _read_zone(rz)
+    unread = {e['zone'] for e in errors}
+
+    # address -> hosts that have it, and the TTL of the first such record
+    hosts, ttls = {}, {}
+    for z in forward:
+        for r in read.get(z, []):
+            if r['type'] not in ('A', 'AAAA') or '*' in r['name']:
+                continue
+            rev = reverse_name(r['type'], r['data'])
+            if not rev or _zone_of(rev, reverse) != rz:
+                continue
+            h = _host(_absolute(r['name'], z))
+            hosts.setdefault(rev, [])
+            if h not in hosts[rev]:
+                hosts[rev].append(h)
+            ttls.setdefault(rev, r.get('ttl', 0))
+
+    # reverse name -> PTR records in the zone
+    ptrs = {}
+    for r in read[rz]:
+        if r['type'] == 'PTR':
+            ptrs.setdefault(_absolute(r['name'], rz), []).append(r)
+
+    def ptr_rec(rev, target, ttl):
+        return {'name': _relative(rev, rz), 'type': 'PTR', 'ttl': ttl, 'data': target + '.'}
+
+    findings = []
+    for rev in sorted(hosts):
+        hs = sorted(hosts[rev])
+        have = ptrs.get(rev, [])
+        values = [_host(p['data']) for p in have]
+        f = {'name': _relative(rev, rz), 'address': address_of(rev), 'hosts': hs,
+             'ptr': [p['data'] for p in have], 'fix': None, 'ticked': False}
+        if len(hs) > 1:
+            f['status'] = 'ok' if len(values) == 1 and values[0] in hs else 'shared'
+        elif not have:
+            f.update(status='missing', ticked=True,
+                     fix={'remove': [], 'add': [ptr_rec(rev, hs[0], ttls[rev])]})
+        elif values == hs:
+            f['status'] = 'ok'
+        else:
+            f.update(status='different', ticked=True,
+                     fix={'remove': have, 'add': [ptr_rec(rev, hs[0], have[0].get('ttl') or ttls[rev])]})
+        findings.append(f)
+
+    # PTR records at names no managed address has
+    for rev in sorted(set(ptrs) - set(hosts)):
+        for p in ptrs[rev]:
+            target = _host(p['data'])
+            fz = _zone_of(target, forward)
+            f = {'name': p['name'], 'address': address_of(rev), 'hosts': [], 'ptr': [p['data']],
+                 'fix': None, 'ticked': False}
+            if not fz:
+                f['status'] = 'unmanaged'
+            elif fz in unread:
+                f['status'] = 'unknown'
+            else:
+                f.update(status='stale', fix={'remove': [p], 'add': []})
+            findings.append(f)
+
+    findings.sort(key=lambda f: (AUDIT_ORDER.index(f['status']), f['address'] or f['name']))
+    counts = {s: sum(1 for f in findings if f['status'] == s) for s in AUDIT_ORDER}
+    return {'zone': rz, 'findings': findings, 'counts': counts, 'errors': errors}
+
+
 # ---------------------------------------------------------------- zone health checks
 
 # Scheduled checks of the zones the administrator chose (DESIGN.md, Zone health
@@ -2033,6 +2224,7 @@ HANDLERS = {
     'list-owners': list_owners,
     'release-records': release_records,
     'check-propagation': check_propagation,
+    'audit-ptr': audit_ptr,
     'import-zone': import_zone,
     'sync-powerdns': sync_powerdns,
     'get-zone-health': get_zone_health,

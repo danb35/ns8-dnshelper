@@ -38,7 +38,7 @@ Status: build order steps 1-7 done (scaffold, Go helper, actions + credential st
 |---|---|
 | Snapshots (admin) | `list-snapshots`, `get-snapshot`, `create-snapshot`, `delete-snapshot`, `diff-snapshot` |
 | UI convention | `configure-module`, `get-configuration` |
-| Admin | `add-zone`, `update-zone`, `remove-zone`, `validate-zone`, `sync-powerdns` |
+| Admin | `add-zone`, `update-zone`, `remove-zone`, `validate-zone`, `sync-powerdns`, `audit-ptr` |
 | Consumer API | `list-zones`, `has-zone`, `get-records`, `append-records`, `set-records`, `delete-records`, `apply-changes`, `list-owners`, `check-propagation`, `list-providers`, `get-zone-health`, `watch-records`, `unwatch-records` |
 
 Each action: `validate-input.json` and `validate-output.json` (NS8 validation framework).
@@ -1037,7 +1037,7 @@ with an optional expected value. These matter more for mail than the zone-wide c
 
 ## Reverse DNS: audit and automatic PTR records
 
-Status: design (issue #144). Origin: forum topic 28774, post 45 (2026-12-08), and post 48, which
+Status: part 1 (the audit) implemented (issue #144); part 2 is design only. Origin: forum topic 28774, post 45 (2026-12-08), and post 48, which
 put the read-only audit first. Decisions (2026-12-10): the audit runs per reverse zone from the
 Records page; automatic writes are stricter than the Records page; the audit offers to delete
 stale PTR records, unticked.
@@ -1077,13 +1077,21 @@ a module's writes, imports and reverts leave PTR records as they were.
 | `different` | the PTR points to a host that no longer has that address (or there are several PTR values) | replace it, ticked |
 | `shared` | several hosts have the address; `ok` instead when the PTR points to one of them | none |
 | `stale` | a PTR points to a host in a managed forward zone that no longer has that address | delete it, unticked |
-| `unmanaged` | a PTR points outside the managed zones | none (counted only) |
+| `unknown` | a PTR points into a forward zone that could not be read | none |
+| `unmanaged` | a PTR points outside the managed zones | none |
 
 - A new PTR takes the TTL of the A or AAAA record it comes from.
 - **Records page:** with an `.arpa` zone selected, "Check reverse DNS" runs the audit and shows the
   findings, with the fixes ticked as above. "Add to pending changes" puts the ticked fixes in the
   pending list of that zone, to review and apply as any other change. Pending changes hold one
   zone, which is why the audit runs per reverse zone and not across all of them at once.
+- As built: `dnshelper_lib.audit_ptr`, forward zones read four at a time; a finding's `fix` is
+  the `remove` and `add` lists for `apply-changes`, and the page makes a single replaced PTR an
+  edit. The reverse zone itself must be readable (its error is the action's error). Both sides
+  refuse an IPv4 part with a leading zero (`010`, octal or not) and an IPv6 scope (`%eth0`):
+  Python's `ipaddress` does, so `reverse.js` was made to agree. The shared cases are
+  `tests/unit/reverse_cases.json`; `test_reverse.py` runs them through `reverse.js` with node
+  when it is installed (it is on CI's runners).
 
 ### Part 2: automatic PTR records (`auto_ptr`)
 

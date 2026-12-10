@@ -403,7 +403,24 @@ If dnshelper also manages the reverse zone of an address (for example `2.0.192.i
 record offers to set its PTR record too, and shows what the PTR points to now. Changing the
 address offers to remove the old address's PTR; deleting the record offers to delete its PTR.
 This is done right after the record is saved, as a separate change to the reverse zone, and not
-with **Add to pending**. Today only the PowerDNS host stores PTR records through dnshelper.
+with **Add to pending**. Today the PowerDNS and ClouDNS hosts store PTR records through dnshelper.
+
+To check a whole reverse zone, choose it on the **Records** page and press **Check reverse
+DNS**. dnshelper reads every zone it manages from its DNS host and compares the PTR records with
+the A and AAAA records:
+
+- **Missing**: a host has the address but there is no PTR. The fix adds it.
+- **Different**: the PTR points to another host. The fix points it to the host with the address.
+- **Stale**: the PTR points to a host in a managed zone that no longer has the address. The fix
+  deletes it, but is not ticked: tick it once you are sure the PTR is no longer wanted.
+- **Shared**: several hosts have the address and the PTR points to none of them. Choose one and
+  change the PTR yourself.
+- **Elsewhere**: the PTR points outside the zones dnshelper manages; left alone.
+- **Unknown**: the PTR points into a zone that could not be read (its DNS host refused, for
+  instance); the dialog names those zones.
+
+**Add to pending changes** puts the ticked fixes in the pending changes, to review and apply as
+any other change. The check itself changes nothing.
 
 ### Checking that a change has reached the name servers
 

@@ -1,0 +1,220 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "audit-ptr output",
+    "$id": "http://nethserver.org/json-schema/task/output/dnshelper/audit-ptr",
+    "description": "audit-ptr",
+    "examples": [
+        {
+            "zone": "2.0.192.in-addr.arpa",
+            "findings": [
+                {
+                    "status": "missing",
+                    "name": "10",
+                    "address": "192.0.2.10",
+                    "hosts": [
+                        "www.example.com"
+                    ],
+                    "ptr": [],
+                    "ticked": true,
+                    "fix": {
+                        "remove": [],
+                        "add": [
+                            {
+                                "name": "10",
+                                "type": "PTR",
+                                "ttl": 3600,
+                                "data": "www.example.com."
+                            }
+                        ]
+                    }
+                }
+            ],
+            "counts": {
+                "different": 0,
+                "missing": 1,
+                "stale": 0,
+                "shared": 0,
+                "unknown": 0,
+                "unmanaged": 0,
+                "ok": 0
+            },
+            "errors": []
+        }
+    ],
+    "type": "object",
+    "required": [
+        "zone",
+        "findings",
+        "counts",
+        "errors"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "zone": {
+            "type": "string"
+        },
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "status",
+                    "name",
+                    "address",
+                    "hosts",
+                    "ptr",
+                    "fix",
+                    "ticked"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "status": {
+                        "enum": [
+                            "different",
+                            "missing",
+                            "stale",
+                            "shared",
+                            "unknown",
+                            "unmanaged",
+                            "ok"
+                        ],
+                        "description": "ok; missing: no PTR; different: the PTR points elsewhere; shared: several hosts have the address; stale: a PTR to a managed host without that address; unknown: a PTR into a zone that could not be read; unmanaged: a PTR to a host outside the managed zones"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "The PTR name, relative to the reverse zone"
+                    },
+                    "address": {
+                        "type": "string",
+                        "description": "The address the name stands for, or empty"
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Hosts (without final dot) whose A or AAAA record has the address"
+                    },
+                    "ptr": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "The PTR values there now"
+                    },
+                    "fix": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "type": "object",
+                                "required": [
+                                    "remove",
+                                    "add"
+                                ],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "remove": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "name",
+                                                "type",
+                                                "ttl",
+                                                "data"
+                                            ],
+                                            "additionalProperties": false,
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "description": "Relative to the reverse zone"
+                                                },
+                                                "type": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9]+$"
+                                                },
+                                                "ttl": {
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "data": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "add": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "name",
+                                                "type",
+                                                "ttl",
+                                                "data"
+                                            ],
+                                            "additionalProperties": false,
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "description": "Relative to the reverse zone"
+                                                },
+                                                "type": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9]+$"
+                                                },
+                                                "ttl": {
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "data": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ],
+                        "description": "The change that fixes it, for apply-changes on the reverse zone, or null"
+                    },
+                    "ticked": {
+                        "type": "boolean",
+                        "description": "Whether the Records page offers the fix ticked"
+                    }
+                }
+            }
+        },
+        "counts": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+            }
+        },
+        "errors": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "zone",
+                    "error"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "zone": {
+                        "type": "string"
+                    },
+                    "error": {
+                        "type": "string"
+                    }
+                }
+            },
+            "description": "Forward zones that could not be read: their addresses are left out"
+        }
+    }
+}
