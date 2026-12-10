@@ -1,13 +1,13 @@
 """Reverse DNS audit (DESIGN.md, Reverse DNS: audit and automatic PTR records)."""
 import json
 import os
-import shutil
 import subprocess
 import unittest
 from unittest import mock
 
 from test_dnshelper_lib import PROVIDERS, Base, as_module, lib
 from test_health import validate
+from test_pending import node_or_skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -33,9 +33,7 @@ class ReverseNameTests(unittest.TestCase):
 
     def test_the_ui_agrees_on_the_shared_cases(self):
         """ui/src/lib/reverse.js gives the same names (skipped without node)."""
-        node = shutil.which('node')
-        if not node:
-            self.skipTest('node not installed')
+        node = node_or_skip(self)
         script = r'''
 import fs from "fs";
 const src = fs.readFileSync(process.argv[1], "utf8");
