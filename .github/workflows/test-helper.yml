@@ -5,15 +5,19 @@ on:
     paths:
       - 'helper/**'
       - 'imageroot/pypkg/**'
+      - 'imageroot/actions/**'
       - 'tests/unit/**'
-      - 'ui/src/lib/reverse.js'
+      - 'ui/src/lib/**'
+      - 'ui/public/i18n/**'
       - '.github/workflows/test-helper.yml'
   pull_request:
     paths:
       - 'helper/**'
       - 'imageroot/pypkg/**'
+      - 'imageroot/actions/**'
       - 'tests/unit/**'
-      - 'ui/src/lib/reverse.js'
+      - 'ui/src/lib/**'
+      - 'ui/public/i18n/**'
       - '.github/workflows/test-helper.yml'
 
 permissions:
@@ -40,8 +44,13 @@ jobs:
       - name: Install cryptography (sealed get-provider-config answers) and jsonschema (action schemas)
         working-directory: .
         run: python3 -m pip install cryptography jsonschema
+      # node runs ui/src/lib (reverse.js, pending.js) in the Python tests
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - name: Python unit tests against the built helper
         working-directory: .
         env:
           DNSHELPER_REAL_BIN: ${{ runner.temp }}/dnshelper
+          DNSHELPER_REQUIRE_NODE: "1"
         run: python3 -m unittest discover -s tests/unit -v
