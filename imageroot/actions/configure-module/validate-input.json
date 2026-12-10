@@ -70,6 +70,16 @@
                     "description": "Managed zones to check"
                 }
             }
+        },
+        "auto_ptr": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 253
+            },
+            "description": "Forward zones (not under .arpa, not delegated) whose A and AAAA changes, by any caller, also update the PTR records in the managed reverse zones. Replaces the list"
         }
     }
 }

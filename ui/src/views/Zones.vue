@@ -113,6 +113,13 @@
                     kind="teal"
                     class="mg-left-sm"
                   />
+                  <NsTag
+                    v-if="row.autoPtr"
+                    :label="$t('auto_ptr.tag')"
+                    :title="$t('auto_ptr.tag_help')"
+                    kind="cool-gray"
+                    class="mg-left-sm"
+                  />
                 </cv-data-table-cell>
                 <cv-data-table-cell>{{ row.providerLabel }}</cv-data-table-cell>
                 <cv-data-table-cell>{{
@@ -150,6 +157,20 @@
                           row.healthEnabled
                             ? $t('health.turn_off')
                             : $t('health.turn_on')
+                        "
+                      />
+                    </cv-overflow-menu-item>
+                    <cv-overflow-menu-item
+                      v-if="row.autoPtrAllowed"
+                      :disabled="loading.autoPtr"
+                      @click="toggleAutoPtr(row)"
+                    >
+                      <NsMenuItem
+                        :icon="ArrowsHorizontal20"
+                        :label="
+                          row.autoPtr
+                            ? $t('auto_ptr.turn_off')
+                            : $t('auto_ptr.turn_on')
                         "
                       />
                     </cv-overflow-menu-item>
@@ -481,6 +502,7 @@ import {
 } from "@nethserver/ns8-ui-lib";
 import DnsHelperService from "../mixins/dnshelper";
 import Activity20 from "@carbon/icons-vue/es/activity/20";
+import ArrowsHorizontal20 from "@carbon/icons-vue/es/arrows--horizontal/20";
 import ZoneWizard from "../components/ZoneWizard";
 import ZoneHealth from "../components/ZoneHealth";
 import CredentialModal from "../components/CredentialModal";
@@ -502,7 +524,9 @@ export default {
   data() {
     return {
       Activity20,
+      ArrowsHorizontal20,
       healthZones: [],
+      autoPtrZones: [],
       isHealthShown: false,
       healthZone: "",
       q: { page: "zones" },
@@ -531,6 +555,7 @@ export default {
         takeOver: false,
         sync: false,
         health: false,
+        autoPtr: false,
       },
       error: {
         load: "",
@@ -576,6 +601,9 @@ export default {
           providerLabel: cred ? this.providerLabel(cred.provider) : "-",
           health: z.health || "",
           healthEnabled: this.healthZones.includes(z.zone),
+          autoPtr: this.autoPtrZones.includes(z.zone),
+          // a forward zone of the administrator's (DESIGN.md, Reverse DNS)
+          autoPtrAllowed: !z.zone.endsWith(".arpa") && !z.delegated_to,
         };
       });
     },
@@ -635,6 +663,7 @@ export default {
         this.credentials = config.credentials;
         this.zones = config.zones;
         this.healthZones = config.settings.health.zones;
+        this.autoPtrZones = config.settings.auto_ptr;
       } catch (err) {
         this.error.load = this.errorText(err);
       }
@@ -671,6 +700,35 @@ export default {
         this.say("error", this.$t("health.cannot_change"), this.errorText(err));
       }
       this.loading.health = false;
+    },
+    async toggleAutoPtr(row) {
+      const on = !row.autoPtr;
+      const zones = on
+        ? [...this.autoPtrZones, row.zone]
+        : this.autoPtrZones.filter((z) => z !== row.zone);
+      this.loading.autoPtr = true;
+      try {
+        await this.callAction("configure-module", {
+          data: { auto_ptr: zones },
+        });
+        this.say(
+          "success",
+          this.$t(
+            on ? "auto_ptr.turned_on_title" : "auto_ptr.turned_off_title"
+          ),
+          this.$t(on ? "auto_ptr.turned_on" : "auto_ptr.turned_off", {
+            zone: row.zone,
+          })
+        );
+        await this.load();
+      } catch (err) {
+        this.say(
+          "error",
+          this.$t("auto_ptr.cannot_change"),
+          this.errorText(err)
+        );
+      }
+      this.loading.autoPtr = false;
     },
     say(kind, title, text) {
       this.notice = { kind, title, text };

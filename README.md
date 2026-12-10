@@ -99,7 +99,7 @@ Each action has `validate-input.json` and `validate-output.json` under `imageroo
 | Propagation | `check-propagation`: what each authoritative name server serves for a name and type (modules too, for what they may read) |
 | Reverse DNS (admin) | `audit-ptr`: the PTR records of a managed reverse zone against the A and AAAA records of every managed zone, with fixes to apply; writes nothing |
 | Zone health | `get-zone-health`, `watch-records`, `unwatch-records` (modules too, for what they may read); see [Zone health checks](#zone-health-checks) |
-| UI convention | `configure-module` (snapshot retention, delegates, health checks), `get-configuration` |
+| UI convention | `configure-module` (snapshot retention, delegates, health checks, automatic PTR records), `get-configuration` |
 
 `has-zone` takes a zone or a host name (`mail.example.com`) and returns the longest managed
 zone containing it. `validate-zone` checks a saved zone, a zone with a saved credential, or a
@@ -200,6 +200,13 @@ TXT is one plain, unquoted string of any length, MX is `"priority target"` and S
 | `list-owners` | `zone` | `{"zone", "owners": [{"name", "type", "data", "callers", "removed", "time"}]}`: the records modules wrote, only those the caller may read |
 | `check-propagation` | `zone`, `name`, `type` | what each authoritative name server answers, compared with the DNS host; the caller needs a rule that lets it read that name and type |
 
+- In a zone where the administrator turned on automatic PTR records (`auto_ptr`), a write that
+  changes A or AAAA records also updates the PTR records in the managed reverse zones, and its
+  output gains `ptr`: `{"changed": [{"zone", "add", "remove"}], "skipped": [{"zone", "name",
+  "address", "host", "reason", "ptr"}], "errors": [{"zone", "error"}]}`. The caller needs no rule
+  for the reverse zone. A PTR is added only where there is none and removed only when it points to
+  the host that lost the address; one pointing to another host is skipped. The write itself
+  stands whatever `ptr` says.
 - `set-records` defaults to `"mode": "merge"`: it keeps the other members of an RRset, so setting an
   SPF record does not delete site-verification TXT records. `replace_prefixes` (for example
   `["v=spf1"]`) names existing values to replace. `"mode": "rrset"` makes the input the only

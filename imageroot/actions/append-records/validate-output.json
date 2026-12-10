@@ -126,6 +126,150 @@
                 }
             },
             "description": "Records as reported by the provider after the change"
+        },
+        "ptr": {
+            "type": "object",
+            "required": [
+                "changed",
+                "skipped",
+                "errors"
+            ],
+            "additionalProperties": false,
+            "description": "Present when the zone has automatic PTR records and the write changed an address: what was done in the reverse zones. The write itself stands whatever this says",
+            "properties": {
+                "changed": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "zone",
+                            "add",
+                            "remove"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                            "zone": {
+                                "type": "string"
+                            },
+                            "add": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "name",
+                                        "type",
+                                        "ttl",
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "ttl": {
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "data": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "remove": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "name",
+                                        "type",
+                                        "ttl",
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "ttl": {
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "data": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "skipped": {
+                    "type": "array",
+                    "description": "PTR records left alone because they point to another host",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "zone",
+                            "name",
+                            "address",
+                            "host",
+                            "reason",
+                            "ptr"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                            "zone": {
+                                "type": "string"
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "address": {
+                                "type": "string"
+                            },
+                            "host": {
+                                "type": "string"
+                            },
+                            "reason": {
+                                "enum": [
+                                    "points_elsewhere"
+                                ]
+                            },
+                            "ptr": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
+                "errors": {
+                    "type": "array",
+                    "description": "Reverse zones that could not be read or written (stale: a PTR changed meanwhile)",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "zone",
+                            "error"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                            "zone": {
+                                "type": "string"
+                            },
+                            "error": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

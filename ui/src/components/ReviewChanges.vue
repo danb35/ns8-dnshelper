@@ -174,14 +174,17 @@ export default {
         count: this.changes.length,
       });
       let done = 0;
+      // what dnshelper did to PTR records (zones with auto_ptr)
+      const ptr = [];
       try {
         for (const part of parts) {
-          await this.callAction("apply-changes", {
+          const out = await this.callAction("apply-changes", {
             data: { zone: this.zone, ...changeset(part), label },
           });
+          ptr.push(out && out.ptr);
           done++;
         }
-        this.$emit("applied", { applied: parts.flat(), complete: true });
+        this.$emit("applied", { applied: parts.flat(), complete: true, ptr });
       } catch (err) {
         this.error.apply =
           (done
@@ -195,6 +198,7 @@ export default {
         this.$emit("applied", {
           applied: parts.slice(0, done).flat(),
           complete: false,
+          ptr,
         });
       }
       this.loading.apply = false;

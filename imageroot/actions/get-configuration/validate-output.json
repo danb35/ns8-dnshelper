@@ -107,7 +107,8 @@
                 "snapshot_max_count",
                 "snapshot_max_age_days",
                 "delegates",
-                "health"
+                "health",
+                "auto_ptr"
             ],
             "additionalProperties": false,
             "properties": {
@@ -150,6 +151,13 @@
                             }
                         }
                     }
+                },
+                "auto_ptr": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Forward zones whose A and AAAA changes also update their PTR records"
                 }
             }
         }
