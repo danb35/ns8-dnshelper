@@ -57,13 +57,14 @@ Values at
     [Documentation]    The values of the records of a name and type, sorted, as get-records reads them.
     [Arguments]    ${zone}    ${name}    ${type}
     ${out} =    Run action    get-records    {"zone":"${zone}"}
-    ${found} =    Evaluate    sorted(r['data'] for r in $out['records'] if r['name'] == $name and r['type'] == $type)
+    # A comprehension sees Robot's $variables only in its first iterable
+    ${found} =    Evaluate    (lambda recs, n, t: sorted(r['data'] for r in recs if r['name'] == n and r['type'] == t))($out['records'], $name, $type)
     RETURN    ${found}
 
 Zone is adopted
     [Arguments]    ${zone}    ${credential}
     ${out} =    Run action    list-zones
-    ${found} =    Evaluate    [z['credential'] for z in $out['zones'] if z['zone'] == $zone]
+    ${found} =    Evaluate    (lambda zones, q: [z['credential'] for z in zones if z['zone'] == q])($out['zones'], $zone)
     Should Be Equal    ${found}    ${{ [$credential] }}
 
 Zone is not managed
@@ -183,10 +184,10 @@ Check if the configuration survives the update to the image under test
     Run action    configure-module    {"snapshot_max_count":20,"snapshot_max_age_days":30}
     ${config} =    Run action    get-configuration
     ${policy} =    Run action    get-policy
-    ${rc} =    Execute Command
+    ${output}  ${stderr}  ${rc} =    Execute Command
     ...    api-cli run update-module --data '{"force":true,"module_url":"${IMAGE_URL}","instances":["${module_id}"]}'
-    ...    return_rc=True  return_stdout=False
-    Should Be Equal As Integers    ${rc}  0
+    ...    return_rc=True  return_stderr=True
+    Should Be Equal As Integers    ${rc}  0    update-module failed: ${output} ${stderr}
     ${running} =    Execute Command    redis-cli hget module/${module_id}/environment IMAGE_URL
     Should Be Equal    ${running}    ${IMAGE_URL}
     ${after} =    Run action    get-configuration
@@ -196,7 +197,7 @@ Check if the configuration survives the update to the image under test
         ${after_items} =    Evaluate    [{k: a[k] for k in b} for a, b in zip($after[$list], $config[$list])]
         Should Be Equal    ${after_items}    ${before_items}    ${list} changed in the update
     END
-    ${kept} =    Evaluate    {k: $after['settings'].get(k) for k in $config['settings']}
+    ${kept} =    Evaluate    (lambda a, b: {k: a.get(k) for k in b})($after['settings'], $config['settings'])
     Should Be Equal    ${kept}    ${config}[settings]
     ${after} =    Run action    get-policy
     Should Be Equal    ${after}    ${policy}
@@ -441,7 +442,7 @@ Check if ns8-powerdns zones are adopted
     Run powerdns action    add-zone    {"zone":"${ADOPT_ZONE}"}
     Wait Until Keyword Succeeds    3 min    10 sec    Zone is adopted    ${ADOPT_ZONE}    ${powerdns_id}
     ${config} =    Run action    get-configuration
-    ${cred} =    Evaluate    [c for c in $config['credentials'] if c['id'] == $powerdns_id][0]
+    ${cred} =    Evaluate    (lambda creds, q: [c for c in creds if c['id'] == q][0])($config['credentials'], $powerdns_id)
     Should Be Equal    ${cred}[managed_by]    module/${powerdns_id}
     Should Contain    ${cred}[secrets_set]    api_key
     Refused action    update-credential    {"id":"${powerdns_id}","name":"x"}    managed_credential
