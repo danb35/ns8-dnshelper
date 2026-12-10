@@ -1366,6 +1366,15 @@ def _health_path():
     return os.path.join(_state_dir(), 'health.json')
 
 
+def forget_health_results():
+    """After a clone or move: the copied results were measured from another
+    node. Every zone is then 'unknown' until enough runs here agree."""
+    try:
+        os.remove(_health_path())
+    except FileNotFoundError:
+        pass
+
+
 def _watches_root():
     return os.path.join(_state_dir(), 'watches')
 

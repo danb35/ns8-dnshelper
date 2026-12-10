@@ -229,6 +229,17 @@ class HealthTests(Base):
         self.run_check(report({'example.org': 'ok'}))
         self.assertEqual(list(lib._load_health()['zones']), ['example.org'])
 
+    def test_a_clone_forgets_the_source_nodes_results(self):
+        self.configure(zones=['example.com'], threshold=1)
+        self.run_check(report({'example.com': 'ok'}))
+        lib.watch_records({'zone': 'example.com', 'records': [{'name': '@', 'type': 'MX'}]})
+        self.assertEqual(self.health('example.com')['zones'][0]['status'], 'ok')
+        lib.forget_health_results()
+        lib.forget_health_results()  # nothing left: no error
+        z = self.health('example.com')['zones'][0]
+        self.assertEqual((z['status'], len(z['records'])), ('unknown', 1))
+        self.assertEqual(lib.has_zone({'name': 'example.com'})['health'], 'unknown')
+
     def test_a_failed_helper_run_records_nothing(self):
         self.configure(zones=['example.com'])
         self.assertIsNone(self.run_check({'ok': False, 'records': [], 'error': {'code': 'provider_error', 'message': 'x'}}))
