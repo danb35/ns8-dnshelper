@@ -1035,6 +1035,107 @@ with an optional expected value. These matter more for mail than the zone-wide c
 - Only one dnshelper instance per node, but a cluster may have several, each checking its own
   zones. Nothing needs to be shared; noted so it is a decision.
 
+## Reverse DNS: audit and automatic PTR records
+
+Status: design (issue #144). Origin: forum topic 28774, post 45 (2026-12-08), and post 48, which
+put the read-only audit first. Decisions (2026-12-10): the audit runs per reverse zone from the
+Records page; automatic writes are stricter than the Records page; the audit offers to delete
+stale PTR records, unticked.
+
+Today the Records page offers the matching PTR when an administrator saves an A or AAAA record
+("Linked PTR records" in the records editor). Nothing else keeps forward and reverse DNS in step:
+a module's writes, imports and reverts leave PTR records as they were.
+
+### Shared ground
+
+- **Reverse zones** are managed zones under `.arpa` whose provider declares `PTR`. Today that is
+  PowerDNS (adopted ns8-powerdns zones in practice) and ClouDNS. The longest one containing an
+  address's reverse name is used, as on the Records page.
+- **Reverse names** in Python come from the standard library (`ipaddress.ip_address(a)
+  .reverse_pointer`), IPv4 and IPv6 alike. The UI keeps `ui/src/lib/reverse.js`. One table of
+  cases (IPv4, compressed IPv6, an IPv4 tail, invalid input) is checked against both, so they
+  cannot drift apart.
+- A record's **host** is its absolute name (`@` is the zone). Wildcard names have no PTR. PTR
+  values are compared without case or final dot, as everywhere else.
+- **Shared addresses** (several hosts with one address) have no right answer: reported, never
+  fixed automatically.
+
+### Part 1: the audit (read only)
+
+- Admin action `audit-ptr`, input `{zone}`, a reverse zone. Refused for module callers in code
+  too, like the snapshot actions. It reads the reverse zone and every managed forward zone from
+  their DNS hosts: on demand only, never on a timer, since some hosts limit requests.
+- It plans nothing and writes nothing. Output: the findings, and `errors` for forward zones that
+  could not be read. PTR records pointing into such a zone are never called stale: dnshelper does
+  not know what that zone holds.
+- One finding per address that falls in the reverse zone, and per PTR record there:
+
+| Finding | Meaning | Fix offered |
+|---|---|---|
+| `ok` | the PTR points to the one host with that address | none |
+| `missing` | an A or AAAA record has no PTR | add the PTR, ticked |
+| `different` | the PTR points to a host that no longer has that address (or there are several PTR values) | replace it, ticked |
+| `shared` | several hosts have the address; `ok` instead when the PTR points to one of them | none |
+| `stale` | a PTR points to a host in a managed forward zone that no longer has that address | delete it, unticked |
+| `unmanaged` | a PTR points outside the managed zones | none (counted only) |
+
+- A new PTR takes the TTL of the A or AAAA record it comes from.
+- **Records page:** with an `.arpa` zone selected, "Check reverse DNS" runs the audit and shows the
+  findings, with the fixes ticked as above. "Add to pending changes" puts the ticked fixes in the
+  pending list of that zone, to review and apply as any other change. Pending changes hold one
+  zone, which is why the audit runs per reverse zone and not across all of them at once.
+
+### Part 2: automatic PTR records (`auto_ptr`)
+
+- **Setting.** `auto_ptr` in `settings.json`, a list of forward zones, set by the administrator
+  (`configure-module`; a switch in the zone's menu on the Zones page, as for health checks). Not in
+  `zones.json`, so adopted zones, whose entries are read-only, can be opted in too. Refused for
+  `.arpa` zones.
+- **Not for delegated zones** (refused with `delegated`; a zone taken over is the administrator's
+  again). An A record a delegate's tenant writes would otherwise set PTR records in the
+  administrator's reverse zones, for addresses the tenant may not hold.
+- **Which writes.** Every successful write to an opted-in zone, by any caller: `append-records`,
+  `set-records`, `delete-records`, `apply-changes` (so also the Records page, imports and
+  reverts). Not dry runs, and not a write that failed.
+- **Authorization.** This is the first time a write to one zone changes another. A module needs
+  no policy rule for the reverse zone: the administrator's `auto_ptr` setting is what allows it,
+  and the rules below limit what it can do. The Access page says so for an opted-in zone.
+- **What changed** is taken from the helper's response (`changes`: records added and removed),
+  not from the request, since `set-records` replaces whole RRsets. Only A and AAAA count, and a
+  record removed and added again with the same value (a TTL change) is no change.
+- **Stricter than the Records page.** For each address:
+  - an address removed from a host: delete the PTR values that point to that host, nothing else;
+  - an address added to a host: add a PTR only where there is none, after the removals above (so
+    an edit of an address, or a renamed host, moves its PTR);
+  - a PTR that points to another host is never replaced: skipped and reported. A second host on
+    a shared address is skipped the same way, as its PTR already exists.
+- **How it is written.** One `apply-changes` per reverse zone, after the forward write has
+  finished, with strict removes (a PTR changed in between gives `stale` and is skipped). Each
+  write takes its own zone lock, as today, so two locks are never held at once and their order
+  does not matter. Each zone gets its own snapshot and owner update. The reverse write carries the
+  forward write's caller and `on_behalf_of`, so owners and history name who caused it; its label
+  is "Automatic PTR for <zone>".
+- **Failures** never undo the forward write. The output of the forward action gains `ptr`:
+  `{"changed": [...], "skipped": [{"name", "reason"}], "error"}` (when anything was due), the
+  audit line names the outcome, and the next audit finds what was left. The output schemas of the
+  four actions are extended accordingly.
+- **Records page.** In an opted-in zone, the Add, Edit and Delete dialogs drop their own PTR
+  offer and say that dnshelper updates the PTR, so it is not written twice; the result (and any
+  skipped PTR) is shown after saving.
+
+### Build order
+
+1. Python reverse-name helpers with the shared test cases; `audit-ptr`; the Records page dialog.
+2. The `auto_ptr` setting and the Zones page switch.
+3. The automatic writes, then the Records page changes.
+
+### Out of scope
+
+- Creating reverse zones: ns8-powerdns's job (libdns cannot create zones).
+- PTR records in reverse zones dnshelper does not manage, such as a hosting provider's.
+- Forward-confirmed checks against public DNS (that is the health checks' job, through a watched
+  record).
+
 ## Future improvements
 
 - More DNS hosts
