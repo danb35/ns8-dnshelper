@@ -12,7 +12,7 @@ require (
 	github.com/libdns/rfc2136 v1.0.1
 	github.com/libdns/route53 v1.6.3
 	github.com/miekg/dns v1.1.74
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 )
 
 require (
