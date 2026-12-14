@@ -78,6 +78,9 @@ package registry
 //     from strconv.Itoa, set whenever non-empty, so "0" is always sent
 //     (cloudns_test.go asserts it); verified live with a 0 0 443 SRV and an
 //     MX of preference 0.
+//   - mijnhost (github.com/libdns/mijnhost v1.3.1): sends the whole RDATA
+//     as a string, including zero priority and weight (mijnhost_test.go
+//     checks the actual request).
 //   - hetzner (github.com/libdns/hetzner/v2 v2.0.1): safe, same reasoning as
 //     Core-Networks -- fromRecord() in that package sends the whole RDATA
 //     as one opaque hcloud.ZoneRRSetRecord.Value string, no separate
@@ -104,6 +107,7 @@ import (
 
 	"github.com/libdns/hetzner/v2"
 	"github.com/libdns/libdns"
+	"github.com/libdns/mijnhost"
 	"github.com/libdns/rfc2136"
 
 	"github.com/danb35/ns8-dnshelper/helper/internal/contract"
@@ -265,6 +269,18 @@ func init() {
 		Notes: "A Linode token reaches every domain of the account unless it is made by a restricted user with grants for only some domains. Linode rounds a TTL up to the next value it allows (30, 120, 300, 3600, 7200, ...); a record without a TTL gets the zone's default. SRV records can only sit directly under the zone (_service._protocol), not under a subdomain. CAA records cannot have flags. Changes can take several minutes to reach Linode's name servers.",
 		New: func(c map[string]string) any {
 			return &linodeProvider{APIToken: c["api_token"]}
+		},
+	})
+	Register(Def{
+		Name:  "mijnhost",
+		Label: "Mijn Host",
+		Fields: []contract.Field{
+			{Name: "api_key", Label: "API key from mijn.host", Secret: true, Required: true},
+		},
+		Types: []string{"A", "AAAA", "ALIAS", "CAA", "CNAME", "DS", "HTTPS", "MX", "NS", "SRV", "SSHFP", "SVCB", "TLSA", "TXT"},
+		Notes: "Create an API key in the Mijn Host control panel. Changes replace the entire DNS record list: do not edit the zone concurrently elsewhere. An unspecified TTL becomes 3600 seconds; TTLs above 86400 seconds are refused, including existing records, to avoid changing them.",
+		New: func(c map[string]string) any {
+			return mijnHostProvider{&mijnhost.Provider{ApiKey: c["api_key"]}}
 		},
 	})
 	Register(Def{

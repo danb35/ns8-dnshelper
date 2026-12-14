@@ -38,7 +38,7 @@ What has been checked, and where:
   (2026-11-05): zones adopted, followed when added and removed at the primary, a reverse zone,
   record changes through dnshelper, the read-only refusals, and removal of the primary. Moves,
   clones, restores and two primaries were only covered by unit tests.
-- The providers were tested live against real zones (see [Providers](#providers)).
+- Many providers were tested live against real zones (see [Providers](#providers)).
 - CI builds and publishes the image with `build-images.sh`, runs the Go tests, and runs the
   module's Robot Framework tests on Rocky Linux 9 and Debian 13 (NethServer's
   `ns8-github-actions` QEMU workflow, which reports each leg as a status on the pull request).
@@ -479,7 +479,7 @@ ns8-powerdns zones", and powerdns DESIGN §8.
 ## Providers
 
 Supported providers today: Cloudflare, ClouDNS, Core-Networks (core-networks.de, new in 0.2.0), deSEC, DigitalOcean, Gandi LiveDNS, GoDaddy, Google Cloud DNS, Hetzner (Cloud DNS API), IONOS, Linode (Akamai), name.com, OVHcloud, Porkbun,
-PowerDNS (HTTP API), RFC 2136, Amazon Route 53, Vercel and Vultr. All have been tested live: Cloudflare, ClouDNS, Core-Networks, deSEC, DigitalOcean, Gandi, GoDaddy, Google Cloud DNS, Hetzner, IONOS, Linode, name.com, OVHcloud, Porkbun, Route 53, Vercel and Vultr against
+Mijn Host, PowerDNS (HTTP API), RFC 2136, Amazon Route 53, Vercel and Vultr. Cloudflare, ClouDNS, Core-Networks, deSEC, DigitalOcean, Gandi, GoDaddy, Google Cloud DNS, Hetzner, IONOS, Linode, name.com, OVHcloud, Porkbun, Route 53, Vercel and Vultr have been tested against
 real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helper/testdata/powerdns/README.md)), RFC 2136 against a local BIND (see [helper/testdata/bind](helper/testdata/bind/README.md)) and Technitium DNS Server 15.5 in Docker (see [helper/testdata/technitium](helper/testdata/technitium/README.md)).
 
 | Provider | Credentials | Record types | Zones listed in the wizard |
@@ -495,6 +495,7 @@ real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helpe
 | Hetzner | Hetzner Cloud API token with read and write, from the project that holds the zone | A, AAAA, CNAME, MX, NS, SRV, TXT | Yes |
 | IONOS | API key prefix and secret (developer.hosting.ionos.com/keys) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Linode (Akamai) | Personal access token with Domains: Read/Write | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes (master zones) |
+| Mijn Host | API key from the Mijn Host control panel | A, AAAA, ALIAS, CAA, CNAME, DS, HTTPS, MX, NS, SRV, SSHFP, SVCB, TLSA, TXT | Yes (account domains) |
 | name.com | User name and a production API token (Settings > Security > API Tokens; accounts with two-step authentication must switch API access on) | A, AAAA, CNAME, MX, NS, SRV, TXT | Yes |
 | OVHcloud | Client ID and secret of a service account (OAuth2) with an IAM policy for the zones, or the older application key, application secret and consumer key; the endpoint (`ovh-eu`, `ovh-ca` or `ovh-us`) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Porkbun | API key and secret API key | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
@@ -510,6 +511,11 @@ the zones you need.
 
 What to know about each provider:
 
+- **Mijn Host**: Create an API key in the [control panel](https://mijn.host/cp/account/api/).
+  The provider replaces the entire zone record list on every write: changes made concurrently
+  outside dnshelper can be lost. An unspecified TTL becomes 3600 seconds. Writes are refused
+  when the requested TTL exceeds 86400 seconds or an existing record has a TTL that the
+  provider would change. The integration uses `github.com/libdns/mijnhost` v1.3.1.
 - **Cloudflare**: HTTPS and SVCB records are not supported. TXT values containing `"` or `\` are
   refused. The provider package (`github.com/libdns/cloudflare` v0.2.2) has a bug creating an SRV
   or HTTPS record with a legitimately zero priority or weight (an SRV priority/weight of 0 is the
