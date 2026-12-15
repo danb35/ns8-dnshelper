@@ -749,7 +749,12 @@ has no buildah.
 
 The providers, their credentials and their limits are described under [Providers](#providers). The
 live tests are in `helper/internal/app/live_test.go`, skipped unless a provider's variables are set
-(never put tokens or keys in a file). They found these provider-package quirks, handled in
+(never put tokens or keys in a file). Mijn Host also requires
+`DNSHELPER_LIVE_MIJNHOST_CONFIRM_FULL_ZONE_WRITES=1`: use a disposable zone and a verified
+restorable backup, and stop other writers, because each write can alter unrelated records.
+Pending fake-API regression tests for Mijn Host and partial writes can be run with
+`DNSHELPER_MIJNHOST_REGRESSION=1`; they currently fail and must pass before their gate is removed.
+The tests found these provider-package quirks, handled in
 `registry/providers.go`, `registry/cloudns.go`, `registry/hetzner.go`, `registry/godaddy.go`, `registry/desec.go`, `registry/digitalocean.go`, `registry/gandi.go`, `registry/googleclouddns.go`, `registry/ionos.go`, `registry/linode.go`, `registry/namedotcom.go`, `registry/ovh.go`, `registry/porkbun.go`, `registry/powerdns.go`, `registry/route53.go`, `registry/vercel.go`, `registry/vultr.go`,
 `dnsops` and the registry's `TXTForbidden`:
 

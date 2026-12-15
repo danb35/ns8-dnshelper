@@ -43,6 +43,14 @@ package app
 //
 //	DNSHELPER_LIVE_LINODE_TOKEN=... DNSHELPER_LIVE_LINODE_ZONE=example.com go test ...
 //
+// Mijn Host: use a disposable zone and a verified restorable backup. The
+// current provider rewrites the entire zone on every change, including cleanup,
+// and can overwrite concurrent edits or damage unrelated records. Stop other
+// writers before testing.
+//
+//	DNSHELPER_LIVE_MIJNHOST_TOKEN=... DNSHELPER_LIVE_MIJNHOST_ZONE=example.com \
+//	DNSHELPER_LIVE_MIJNHOST_CONFIRM_FULL_ZONE_WRITES=1 go test ...
+//
 // Core-Networks:
 //
 //	DNSHELPER_LIVE_CORENETWORKS_LOGIN=... DNSHELPER_LIVE_CORENETWORKS_PASSWORD=... DNSHELPER_LIVE_CORENETWORKS_ZONE=example.com go test ...
@@ -83,8 +91,8 @@ package app
 //	DNSHELPER_LIVE_RFC2136_SERVER=127.0.0.1:5354 DNSHELPER_LIVE_RFC2136_ZONE=example.test \
 //	DNSHELPER_LIVE_RFC2136_KEY_NAME=dnshelper-test DNSHELPER_LIVE_RFC2136_KEY=... go test ...
 //
-// Every record the tests create is named "_dnshelper-live-<random>-<n>" and is
-// deleted afterwards; existing records are only read.
+// The tests create randomly named records and attempt to delete them afterwards.
+// Some providers rewrite unrelated records as part of a write.
 
 import (
 	"context"
@@ -161,6 +169,12 @@ func liveTarget(provider string) (zone string, cred map[string]string) {
 			return "", nil
 		}
 		return zone, map[string]string{"api_token": tok}
+	case "mijnhost":
+		tok, zone := os.Getenv("DNSHELPER_LIVE_MIJNHOST_TOKEN"), os.Getenv("DNSHELPER_LIVE_MIJNHOST_ZONE")
+		if tok == "" || zone == "" || os.Getenv("DNSHELPER_LIVE_MIJNHOST_CONFIRM_FULL_ZONE_WRITES") != "1" {
+			return "", nil
+		}
+		return zone, map[string]string{"api_key": tok}
 	case "corenetworks":
 		login, pw, zone := os.Getenv("DNSHELPER_LIVE_CORENETWORKS_LOGIN"), os.Getenv("DNSHELPER_LIVE_CORENETWORKS_PASSWORD"), os.Getenv("DNSHELPER_LIVE_CORENETWORKS_ZONE")
 		if login == "" || pw == "" || zone == "" {
@@ -316,7 +330,30 @@ func liveCacheDir() string {
 	return cacheDir
 }
 
-var allProviders = []string{"cloudflare", "cloudns", "corenetworks", "desec", "digitalocean", "gandi", "godaddy", "googleclouddns", "hetzner", "ionos", "linode", "namedotcom", "ovh", "porkbun", "powerdns", "rfc2136", "route53", "vercel", "vultr"}
+var allProviders = []string{"cloudflare", "cloudns", "corenetworks", "desec", "digitalocean", "gandi", "godaddy", "googleclouddns", "hetzner", "ionos", "linode", "mijnhost", "namedotcom", "ovh", "porkbun", "powerdns", "rfc2136", "route53", "vercel", "vultr"}
+
+func TestMijnHostLiveTargetRequiresConfirmation(t *testing.T) {
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_TOKEN", "test-token")
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_ZONE", "example.test")
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_CONFIRM_FULL_ZONE_WRITES", "")
+	if zone, cred := liveTarget("mijnhost"); zone != "" || cred != nil {
+		t.Fatal("Mijn Host live tests must require explicit full-zone-write confirmation")
+	}
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_CONFIRM_FULL_ZONE_WRITES", "1")
+	zone, cred := liveTarget("mijnhost")
+	if zone != "example.test" || len(cred) != 1 || cred["api_key"] != "test-token" {
+		t.Fatal("Mijn Host live target did not use the configured zone and token")
+	}
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_TOKEN", "")
+	if zone, cred = liveTarget("mijnhost"); zone != "" || cred != nil {
+		t.Fatal("Mijn Host live tests must require a token")
+	}
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_TOKEN", "test-token")
+	t.Setenv("DNSHELPER_LIVE_MIJNHOST_ZONE", "")
+	if zone, cred = liveTarget("mijnhost"); zone != "" || cred != nil {
+		t.Fatal("Mijn Host live tests must require a zone")
+	}
+}
 
 func (l *live) name(n int) string { return fmt.Sprintf("%s-%d", l.prefix, n) }
 
