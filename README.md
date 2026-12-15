@@ -38,7 +38,8 @@ What has been checked, and where:
   (2026-11-05): zones adopted, followed when added and removed at the primary, a reverse zone,
   record changes through dnshelper, the read-only refusals, and removal of the primary. Moves,
   clones, restores and two primaries were only covered by unit tests.
-- Many providers were tested live against real zones (see [Providers](#providers)).
+- All supported providers except Mijn Host were tested against real zones or local DNS servers
+  (see [Providers](#providers)).
 - CI builds and publishes the image with `build-images.sh`, runs the Go tests, and runs the
   module's Robot Framework tests on Rocky Linux 9 and Debian 13 (NethServer's
   `ns8-github-actions` QEMU workflow, which reports each leg as a status on the pull request).
