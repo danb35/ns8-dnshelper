@@ -495,7 +495,7 @@ real zones, PowerDNS 4.9 and 5.0 in Docker (see [helper/testdata/powerdns](helpe
 | Hetzner | Hetzner Cloud API token with read and write, from the project that holds the zone | A, AAAA, CNAME, MX, NS, SRV, TXT | Yes |
 | IONOS | API key prefix and secret (developer.hosting.ionos.com/keys) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Linode (Akamai) | Personal access token with Domains: Read/Write | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes (master zones) |
-| Mijn Host | API key from the Mijn Host control panel | A, AAAA, ALIAS, CAA, CNAME, DS, HTTPS, MX, NS, SRV, SSHFP, SVCB, TLSA, TXT | Yes (account domains) |
+| Mijn Host | Personal access token from the Mijn Host control panel, or an existing API key | A, AAAA, ALIAS, CAA, CNAME, DS, HTTPS, MX, NS, SRV, SSHFP, SVCB, TLSA, TXT | Yes (account domains) |
 | name.com | User name and a production API token (Settings > Security > API Tokens; accounts with two-step authentication must switch API access on) | A, AAAA, CNAME, MX, NS, SRV, TXT | Yes |
 | OVHcloud | Client ID and secret of a service account (OAuth2) with an IAM policy for the zones, or the older application key, application secret and consumer key; the endpoint (`ovh-eu`, `ovh-ca` or `ovh-us`) | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
 | Porkbun | API key and secret API key | A, AAAA, CAA, CNAME, MX, NS, SRV, TXT | Yes |
@@ -511,7 +511,9 @@ the zones you need.
 
 What to know about each provider:
 
-- **Mijn Host**: Create an API key in the [control panel](https://mijn.host/cp/account/api/).
+- **Mijn Host**: Create a personal access token in the [control panel](https://mijn.host/cp/account/api/)
+  with the `domains:write` scope; an existing API key works too, but API keys are deprecated. If the credential
+  uses an IP allowlist, include the NethServer node's public address.
   The provider replaces the entire zone record list on every write: changes made concurrently
   outside dnshelper can be lost. An unspecified TTL becomes 3600 seconds. Writes are refused
   when the requested TTL exceeds 86400 seconds or an existing record has a TTL that the

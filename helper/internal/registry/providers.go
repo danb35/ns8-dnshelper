@@ -275,10 +275,10 @@ func init() {
 		Name:  "mijnhost",
 		Label: "Mijn Host",
 		Fields: []contract.Field{
-			{Name: "api_key", Label: "API key from mijn.host", Secret: true, Required: true},
+			{Name: "api_key", Label: "Personal access token (or existing API key)", Secret: true, Required: true},
 		},
 		Types: []string{"A", "AAAA", "ALIAS", "CAA", "CNAME", "DS", "HTTPS", "MX", "NS", "SRV", "SSHFP", "SVCB", "TLSA", "TXT"},
-		Notes: "Create an API key in the Mijn Host control panel. Changes replace the entire DNS record list: do not edit the zone concurrently elsewhere. An unspecified TTL becomes 3600 seconds; TTLs above 86400 seconds are refused, including existing records, to avoid changing them.",
+		Notes: "Create a personal access token in the Mijn Host control panel with the domains:write scope. Existing API keys also work but are deprecated. If the credential uses an IP allowlist, include the NethServer node's public address. Changes replace the entire DNS record list: do not edit the zone concurrently elsewhere. An unspecified TTL becomes 3600 seconds; TTLs above 86400 seconds are refused, including existing records, to avoid changing them.",
 		New: func(c map[string]string) any {
 			return mijnHostProvider{&mijnhost.Provider{ApiKey: c["api_key"]}}
 		},
