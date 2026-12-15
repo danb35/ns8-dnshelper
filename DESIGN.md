@@ -65,6 +65,10 @@ change event when zones change (follow the documented event naming convention).
 - libdns assumes only this code manipulates the zone and gives no locking: serialize per zone
   (flock).
 - Providers are community-maintained; each may lack record types. Show a capability matrix.
+- Mijn Host uses `github.com/libdns/mijnhost` v1.3.1. The provider replaces the full zone record
+  list on each write, so external concurrent edits can be lost. Its `SetRecords` can lose retained
+  RRset members and is not exposed; dnshelper uses its delete and append operations. An adapter
+  refuses writes if existing TTLs would be changed by the provider.
 - Many provider packages are separate Go modules; some may still target the old (v0.x) API.
   Checked 2026-09-19: cloudflare v0.2.2, hetzner v1.0.0, rfc2136 v1.0.1, route53 v1.6.2 and gandi v1.1.0
   all require libdns v1.x (a provider's own 0.x version number does not mean the old API).
