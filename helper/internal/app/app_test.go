@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +208,22 @@ func TestZoneFilesNeedNoProvider(t *testing.T) {
 	r = Run(ctx, contract.Request{Op: contract.OpExportZone, Zone: "example.com"}, Options{})
 	if r.OK || r.Error.Code != contract.CodeUnknownProvider {
 		t.Fatalf("export-zone without a provider: %+v", r)
+	}
+}
+
+// A failed write says what it left behind (issue #169).
+func TestFailedWriteResponseHasOutcome(t *testing.T) {
+	ctx := context.Background()
+	backend.FailOps = map[string]error{"append": errors.New("boom")}
+	defer func() { backend.FailOps = nil }()
+	r := Run(ctx, req("append-records", contract.Record{Name: "outcome", Type: "TXT", Data: "x"}), Options{})
+	if r.OK || r.Outcome != contract.OutcomeUnchanged || r.Changes != nil || r.Before == nil ||
+		!strings.Contains(r.Error.Message, "left unchanged") {
+		t.Fatalf("%+v", r)
+	}
+	// A dry run or a refused request writes nothing and has no outcome.
+	r = Run(ctx, req("append-records", contract.Record{Name: "outcome", Type: "A", Data: "not-an-ip"}), Options{})
+	if r.OK || r.Outcome != "" {
+		t.Fatalf("%+v", r)
 	}
 }

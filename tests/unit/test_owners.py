@@ -63,6 +63,18 @@ class OwnerTests(Base):
             lib.append_records({'zone': 'example.com', 'records': [DKIM]})
         self.assertEqual(self.owners(), [])
 
+    def test_a_partly_applied_write_records_the_owner_of_what_it_added(self):
+        # issue #169: DKIM made it before the failure; MX did not. A record
+        # that appeared without being asked for is not claimed.
+        other = {'name': 'x', 'type': 'TXT', 'ttl': 300, 'data': 'written elsewhere'}
+        self.respond({'append-records': {'ok': False, 'records': [], 'before': [A], 'outcome': 'changed',
+                                         'changes': {'add': [DKIM, other], 'remove': []},
+                                         'error': {'code': 'provider_error', 'message': 'm'}}})
+        with as_module('mail1'), mock.patch.object(lib, '_require_access'), self.assertRaises(lib.HelperFailure):
+            lib.append_records({'zone': 'example.com', 'records': [DKIM, MX]})
+        self.assertEqual([(o['name'], o['type'], o['callers']) for o in self.owners()],
+                         [('sel._domainkey', 'TXT', ['module/mail1'])])
+
     def test_removing_the_zone_removes_its_owners(self):
         self.module_write('append-records', lib.append_records,
                           {'zone': 'example.com', 'records': [DKIM]}, written(add=[DKIM]))

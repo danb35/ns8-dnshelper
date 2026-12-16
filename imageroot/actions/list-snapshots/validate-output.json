@@ -91,7 +91,9 @@
                                 "result": {
                                     "enum": [
                                         "ok",
-                                        "failed"
+                                        "failed",
+                                        "partial",
+                                        "unknown"
                                     ]
                                 },
                                 "label": {

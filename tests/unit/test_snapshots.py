@@ -63,6 +63,26 @@ class SnapshotTests(Base):
         c = s['changes'][0]
         self.assertEqual((c['result'], c['add'], c['remove'], c['label']), ('failed', [A2], [A1], 'retarget'))
 
+    def test_a_partly_applied_write_records_what_changed(self):
+        # issue #169: the helper read the zone again after the failure
+        self.respond({'apply-changes': {'ok': False, 'records': [], 'before': [A1], 'outcome': 'changed',
+                                        'changes': {'add': [A2], 'remove': []},
+                                        'error': {'code': 'provider_error', 'message': 'halfway'}}})
+        with self.assertRaises(lib.HelperFailure):
+            lib.apply_changes({'zone': 'example.com', 'remove': [A1], 'add': [A2, TXT]})
+        c = self.snaps()[0]['changes'][0]
+        self.assertEqual((c['result'], c['add'], c['remove']), ('partial', [A2], []))
+
+    def test_an_unknown_outcome_keeps_the_records_asked_for(self):
+        self.respond({'append-records': {'ok': False, 'records': [], 'before': [A1], 'outcome': 'unknown',
+                                         'error': {'code': 'provider_error', 'message': 'lost'}}})
+        with self.assertRaises(lib.HelperFailure):
+            lib.append_records({'zone': 'example.com', 'records': [TXT]})
+        c = self.snaps()[0]['changes'][0]
+        self.assertEqual((c['result'], c['add'], c['remove']), ('unknown', [TXT], []))
+        self.assertEqual(lib.get_snapshot({'zone': 'example.com', 'id': self.snaps()[0]['id']})
+                         ['snapshot']['changes'][0]['result'], 'unknown')
+
     def test_an_unchanged_zone_adds_the_change_to_the_latest_snapshot(self):
         self.respond({'get-records': {'ok': True, 'records': [A1]}})
         lib.create_snapshot({'zone': 'example.com', 'label': 'start'})

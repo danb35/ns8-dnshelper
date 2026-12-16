@@ -500,6 +500,20 @@ records, add these", previewed and then applied. Build that once:
   append path with best-effort `restore()` (and the `SetRecords` fallback for a provider that can
   only set RRsets), so the same changeset works everywhere. Report in the capability matrix which
   providers are atomic.
+- **Failed writes (issue #169, 2026-12-16).** A provider package writes record by record, and a
+  request can fail after the DNS host applied it, so a failed write may have changed part of the
+  zone even after the restore. All the write operations now check every record to add before the
+  first write, dry runs included (#170). After any write that fails once the zone was read, the
+  helper reads the zone again (20 s, even past the timeout) and compares it with `before`, without
+  TTL, SOA or apex NS: `outcome` is `unchanged`, `changed` (with `changes`: what the zone actually
+  gained and lost) or `unknown` (the zone could not be read), and the error message says the same.
+  A delete that fails halfway in `set-records` or `apply-changes` puts back what it removed, like
+  a failed append. Nothing a failed write added is deleted: the zone may also hold changes made
+  elsewhere, and deleting on a guess removes live DNS. Python records a `changed` outcome in the
+  snapshot history as `partial`, with the real changes, and updates the owners: removed records
+  are forgotten, and the caller owns only added records it asked for. `unknown` is recorded with
+  the records asked for, like a plain failure. Automatic PTR records follow successful writes only;
+  `audit-ptr` finds what a partial write left.
 - **Limits.** Keep the 100-records-per-request schema limit; the UI splits larger bulk changes
   into several changesets and says so in the preview. Per-zone lock as for every write.
 - **Audit.** One audit line per changeset, as for the other write actions.
@@ -515,7 +529,8 @@ records, add these", previewed and then applied. Build that once:
   matters most) and Python stores it. No extra provider call, and no window in which another write
   could slip in. Nothing is stored for a dry run or a write that changes nothing.
 - Each snapshot carries `changes`: what was done to the zone after it (time, caller, action, result,
-  records added and removed; for a failed write, the records requested). When the content hash
+  records added and removed; for a failed write, the records requested, or what actually changed
+  when it was partly applied: result `partial`, see "Failed writes" above). When the content hash
   equals the latest snapshot's (a manual snapshot followed by a write, or a write that failed and
   was rolled back), no new snapshot is stored and the change is added to the latest one.
 - **Manual** "Take snapshot", with an optional label (`create-snapshot`, which reads the zone).

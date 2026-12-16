@@ -189,7 +189,14 @@ func Run(ctx context.Context, req contract.Request, opt Options) contract.Respon
 		resp, err = o.CheckPropagation(ctx, req.Filter)
 	}
 	if err != nil {
+		var outcome string
+		var ch *contract.Changes
+		if o.Before != nil {
+			// The write was attempted: say what it left behind.
+			outcome, ch, err = o.Settle(ctx, err)
+		}
 		resp = fail(err)
+		resp.Outcome, resp.Changes = outcome, ch
 	}
 	// What the zone held before a write, also when the write failed: the
 	// snapshot is most useful then.
