@@ -768,23 +768,39 @@ def _write(op, zone, req, requested_add, requested_remove, label='', on_behalf_o
     on_behalf_of is the caller's own label for whom it acts (an API module's
     tenant). It is recorded, never used to decide anything, and a write
     that carries it records no owner, as an administrator's write does: the
-    records are the tenant's, not ones the module needs."""
+    records are the tenant's, not ones the module needs.
+
+    A failed write is recorded by its outcome (issue #169): the helper reads
+    the zone again and says whether it is unchanged, changed (with what was
+    actually added and removed: result "partial", and the owners follow it)
+    or unknown (the zone could not be read: the records asked for are kept,
+    as for a plain failure)."""
     resp = _helper_response(req)
     if 'before' in resp:
         ok = bool(resp.get('ok'))
-        change = {'time': _now().isoformat(), 'caller': caller() or '-', 'action': op,
-                  'result': 'ok' if ok else 'failed'}
+        outcome = resp.get('outcome')
+        changes = resp.get('changes')
+        change = {'time': _now().isoformat(), 'caller': caller() or '-', 'action': op}
         if ok:
-            change.update(add=resp['changes']['add'], remove=resp['changes']['remove'])
+            change.update(result='ok', add=changes['add'], remove=changes['remove'])
+        elif outcome == 'changed' and changes:
+            change.update(result='partial', add=changes['add'], remove=changes['remove'])
         else:
-            change.update(add=requested_add, remove=requested_remove)
+            change.update(result='unknown' if outcome == 'unknown' else 'failed',
+                          add=requested_add, remove=requested_remove)
         if label:
             change['label'] = label
         if on_behalf_of:
             change['on_behalf_of'] = on_behalf_of
         save_snapshot(zone, resp['before'], 'auto', op, change=change)
         if ok:
-            record_owners(zone, resp['changes'], claimed=requested_add, claim=not on_behalf_of)
+            record_owners(zone, changes, claimed=requested_add, claim=not on_behalf_of)
+        elif change['result'] == 'partial':
+            # The caller owns what it asked for and got; the zone may also
+            # hold changes made elsewhere meanwhile.
+            asked = {_owner_key(r) for r in requested_add}
+            record_owners(zone, {'add': [r for r in changes['add'] if _owner_key(r) in asked],
+                                 'remove': changes['remove']}, claim=not on_behalf_of)
     return _helper_result(resp)
 
 

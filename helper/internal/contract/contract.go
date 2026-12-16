@@ -233,6 +233,13 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// Outcomes of a failed write (Response.Outcome).
+const (
+	OutcomeUnchanged = "unchanged" // the zone was read again and holds what it held before
+	OutcomeChanged   = "changed"   // the zone differs from before: part of the write took effect
+	OutcomeUnknown   = "unknown"   // the zone could not be read again
+)
+
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 // Response is the stdout document.
@@ -245,7 +252,11 @@ type Response struct {
 	// Before is the zone as read just before a write of append-records,
 	// set-records, delete-records or apply-changes was attempted, whether it
 	// succeeded or not. Absent when nothing was written (dry run, no change).
-	Before       []Record       `json:"before,omitempty"`
+	Before []Record `json:"before,omitempty"`
+	// Outcome is set when such a write failed: what the zone holds now
+	// compared with Before. OutcomeChanged comes with Changes holding what
+	// was actually added and removed (issue #169).
+	Outcome      string         `json:"outcome,omitempty"`
 	Capabilities *Capabilities  `json:"capabilities,omitempty"`
 	Validation   *Validation    `json:"validation,omitempty"`
 	Providers    []ProviderInfo `json:"providers,omitempty"`

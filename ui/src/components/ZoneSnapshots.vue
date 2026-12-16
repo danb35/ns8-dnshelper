@@ -137,6 +137,13 @@
                   kind="red"
                   class="mg-left-sm"
                 />
+                <NsTag
+                  v-else-if="c.result === 'partial' || c.result === 'unknown'"
+                  :label="$t('snapshots.' + c.result)"
+                  :title="$t('snapshots.' + c.result + '_tooltip')"
+                  kind="magenta"
+                  class="mg-left-sm"
+                />
               </li>
             </ul>
           </div>

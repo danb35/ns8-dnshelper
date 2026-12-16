@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -280,7 +282,9 @@ func TestSetRecordsRestoresRemovedRecordsWhenAppendFails(t *testing.T) {
 	o = &Ops{Provider: failing, Zone: zone}
 	_, err := o.SetRecords(ctx, []contract.Record{rec("@", "TXT", "v=spf1 -all")}, "", []string{"v=spf1"}, false)
 	wantCode(t, err, contract.CodeProviderError)
-	if !strings.Contains(err.Error(), "left unchanged") {
+	outcome, ch, err := o.Settle(ctx, err)
+	wantCode(t, err, contract.CodeProviderError)
+	if outcome != contract.OutcomeUnchanged || ch != nil || !strings.Contains(err.Error(), "left unchanged") {
 		t.Fatalf("error should say the zone was restored: %v", err)
 	}
 	got := ok(t)(newOps(f).GetRecords(ctx, &contract.Filter{Type: "TXT"})).Records
@@ -690,7 +694,10 @@ func TestApplyChangesRestoresWhenAppendFails(t *testing.T) {
 	o := &Ops{Provider: &failOnce{Fake: f, op: "append"}, Zone: zone}
 	_, err := o.ApplyChanges(ctx, []contract.Record{rec("www", "A", "192.0.2.1")},
 		[]contract.Record{rec("www", "A", "192.0.2.2")}, false)
-	if err == nil || !strings.Contains(err.Error(), "left unchanged") {
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if outcome, _, err := o.Settle(ctx, err); outcome != contract.OutcomeUnchanged || !strings.Contains(err.Error(), "left unchanged") {
 		t.Fatalf("want an error saying the zone was restored: %v", err)
 	}
 	if got := dataOf(ok(t)(newOps(f).GetRecords(ctx, nil)).Records); len(got) != 1 || got[0] != "www A 192.0.2.1" {
@@ -881,5 +888,148 @@ func TestInvalidAdditionRefusedBeforeAtomicWrite(t *testing.T) {
 		if a.calls != 0 {
 			t.Fatalf("dry run %v: an invalid addition must not write, %d atomic changes", dry, a.calls)
 		}
+	}
+}
+
+// partialFake applies only the first record of the first multi-record request
+// of op, then fails, as a provider writing record by record can.
+type partialFake struct {
+	*fakedns.Fake
+	op     string
+	failed bool
+}
+
+func (p *partialFake) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	if p.op == "append" && !p.failed && len(recs) > 1 {
+		p.failed = true
+		done, _ := p.Fake.AppendRecords(ctx, zone, recs[:1])
+		return done, errors.New("failure with test-secret")
+	}
+	return p.Fake.AppendRecords(ctx, zone, recs)
+}
+
+func (p *partialFake) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	if p.op == "delete" && !p.failed && len(recs) > 1 {
+		p.failed = true
+		done, _ := p.Fake.DeleteRecords(ctx, zone, recs[:1])
+		return done, errors.New("failure with test-secret")
+	}
+	return p.Fake.DeleteRecords(ctx, zone, recs)
+}
+
+// A failed write reports what it left behind: the zone is read again and
+// compared with what it held before (issue #169; cases from jmartens's
+// regression tests). What a failed write added is never deleted, and what a
+// set or apply-changes removed is put back.
+func TestFailedWriteReportsOutcome(t *testing.T) {
+	ctx := context.Background()
+	oldTwo := []contract.Record{rec("mail", "TXT", "old-one"), rec("mail", "TXT", "old-two")}
+	newTwo := []contract.Record{rec("mail", "TXT", "new-one"), rec("mail", "TXT", "new-two")}
+	cases := []struct {
+		name        string
+		op          string
+		run         func(*Ops) error
+		outcome     string
+		added, gone []string
+		left        []string // the zone afterwards
+	}{
+		{"set-append", "append", func(o *Ops) error {
+			_, err := o.SetRecords(ctx, newTwo, contract.ModeRRset, nil, false)
+			return err
+		}, contract.OutcomeChanged, []string{"new-one"}, nil, []string{"new-one", "old-one", "old-two"}},
+		{"apply-append", "append", func(o *Ops) error {
+			_, err := o.ApplyChanges(ctx, oldTwo, newTwo, false)
+			return err
+		}, contract.OutcomeChanged, []string{"new-one"}, nil, []string{"new-one", "old-one", "old-two"}},
+		{"append", "append", func(o *Ops) error {
+			_, err := o.AppendRecords(ctx, newTwo, false)
+			return err
+		}, contract.OutcomeChanged, []string{"new-one"}, nil, []string{"new-one", "old-one", "old-two"}},
+		{"set-delete", "delete", func(o *Ops) error {
+			_, err := o.SetRecords(ctx, newTwo[:1], contract.ModeRRset, nil, false)
+			return err
+		}, contract.OutcomeUnchanged, nil, nil, []string{"old-one", "old-two"}},
+		{"apply-delete", "delete", func(o *Ops) error {
+			_, err := o.ApplyChanges(ctx, oldTwo, newTwo[:1], false)
+			return err
+		}, contract.OutcomeUnchanged, nil, nil, []string{"old-one", "old-two"}},
+		{"delete", "delete", func(o *Ops) error {
+			_, err := o.DeleteRecords(ctx, oldTwo, false)
+			return err
+		}, contract.OutcomeChanged, nil, []string{"old-one"}, []string{"old-two"}},
+	}
+	data := func(rs []contract.Record) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.Data)
+		}
+		sort.Strings(out)
+		return out
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fakedns.New(zone)
+			f.Seed(txt("mail", "old-one"), txt("mail", "old-two"))
+			p := &partialFake{Fake: f, op: tt.op}
+			o := &Ops{Provider: p, Zone: zone, Secrets: []string{"test-secret"}}
+			err := tt.run(o)
+			if err == nil || !p.failed {
+				t.Fatalf("the failure was not reported: %v", err)
+			}
+			outcome, ch, err := o.Settle(ctx, err)
+			wantCode(t, err, contract.CodeProviderError)
+			msg := err.Error()
+			if strings.Contains(msg, "test-secret") {
+				t.Fatal("the error holds a secret")
+			}
+			if outcome != tt.outcome {
+				t.Fatalf("outcome %q, want %q: %v", outcome, tt.outcome, msg)
+			}
+			if outcome == contract.OutcomeChanged {
+				if !reflect.DeepEqual(data(ch.Add), tt.added) || !reflect.DeepEqual(data(ch.Remove), tt.gone) {
+					t.Fatalf("changes %+v, want added %v removed %v", ch, tt.added, tt.gone)
+				}
+				if strings.Contains(msg, "unchanged") || !strings.Contains(msg, "check the zone") {
+					t.Fatalf("message: %v", msg)
+				}
+			} else if ch != nil || !strings.Contains(msg, "left unchanged") {
+				t.Fatalf("changes %+v, message %v", ch, msg)
+			}
+			got := ok(t)(newOps(f).GetRecords(ctx, nil)).Records
+			if d := data(got); !reflect.DeepEqual(d, tt.left) {
+				t.Fatalf("zone holds %v, want %v", d, tt.left)
+			}
+		})
+	}
+}
+
+func TestFailedWriteOutcomeUnknownWhenZoneUnreadable(t *testing.T) {
+	ctx := context.Background()
+	f := fakedns.New(zone)
+	o := newOps(f)
+	f.FailOps = map[string]error{"append": errors.New("connection lost")}
+	_, err := o.AppendRecords(ctx, []contract.Record{rec("mail", "TXT", "new")}, false)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	f.FailOps = map[string]error{"get": errors.New("still lost")}
+	outcome, ch, err := o.Settle(ctx, err)
+	wantCode(t, err, contract.CodeProviderError)
+	if outcome != contract.OutcomeUnknown || ch != nil || !strings.Contains(err.Error(), "check the zone") {
+		t.Fatalf("outcome %q, changes %+v: %v", outcome, ch, err)
+	}
+}
+
+func TestZoneChangesIgnoresTTLAndSOA(t *testing.T) {
+	before := []contract.Record{
+		{Name: "@", Type: "SOA", Data: "ns1. host. 1 7200 900 1209600 300"},
+		{Name: "www", Type: "A", TTL: 300, Data: "192.0.2.1"},
+	}
+	after := []contract.Record{
+		{Name: "@", Type: "SOA", Data: "ns1. host. 2 7200 900 1209600 300"},
+		{Name: "www", Type: "A", TTL: 3600, Data: "192.0.2.1"},
+	}
+	if ch := zoneChanges(before, after); len(ch.Add)+len(ch.Remove) != 0 {
+		t.Fatalf("a TTL or SOA serial is no change: %+v", ch)
 	}
 }

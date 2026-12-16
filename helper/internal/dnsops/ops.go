@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/libdns/libdns"
 
@@ -299,7 +300,9 @@ func (o *Ops) applyPlan(ctx context.Context, es []entry, plan Plan, app libdns.R
 			}
 		}
 		if _, err := del.DeleteRecords(ctx, zone, old); err != nil {
-			return nil, ProviderError(err, o.Secrets)
+			// Some may be gone already (a provider deleting one record per
+			// request). Put those back: the write is all or nothing.
+			return nil, o.restoreMissing(ctx, app, plan.Remove, ProviderError(err, o.Secrets))
 		}
 		if err := o.verifyRemoved(ctx, plan.Remove); err != nil {
 			// Nothing has been added yet. Put back whatever did get removed.
@@ -493,8 +496,9 @@ func (o *Ops) restoreMissing(ctx context.Context, app libdns.RecordAppender, rem
 	return o.restore(ctx, app, gone, cause)
 }
 
-// restore puts back records removed by a set-records whose append step failed,
-// and returns the error to report.
+// restore puts back records removed by a write whose next step failed, and
+// returns the error to report. It does not say whether the zone is as it was:
+// Settle finds that out by reading the zone again.
 func (o *Ops) restore(ctx context.Context, app libdns.RecordAppender, removed []contract.Record, cause error) error {
 	if len(removed) == 0 {
 		return cause
@@ -507,13 +511,70 @@ func (o *Ops) restore(ctx context.Context, app libdns.RecordAppender, removed []
 	}
 	if _, err := app.AppendRecords(context.WithoutCancel(ctx), ZoneFQDN(o.Zone), back); err != nil {
 		return &contract.Error{Code: contract.CodeProviderError,
-			Message: "set-records failed halfway and the removed records could not be restored; check the zone"}
-	}
-	var ce *contract.Error
-	if errors.As(cause, &ce) {
-		return &contract.Error{Code: ce.Code, Message: ce.Message + " (the zone was left unchanged)"}
+			Message: "the write failed halfway and the removed records could not be restored"}
 	}
 	return cause
+}
+
+// settleTimeout bounds the read after a failed write. The caller allows the
+// helper 30 s beyond its own timeout, and a write often fails by timing out.
+const settleTimeout = 20 * time.Second
+
+// Settle is called when a write failed after the zone was read for it
+// (o.Before is set). Provider packages write record by record, and a request
+// can fail after the DNS host applied it, so a failed write may have changed
+// part of the zone. Settle reads the zone again and compares it with Before:
+// it returns the outcome, what changed (for OutcomeChanged), and the error to
+// report, which says the same in words. It never deletes what a failed write
+// added: the zone may also hold changes made elsewhere.
+func (o *Ops) Settle(ctx context.Context, cause error) (string, *contract.Changes, error) {
+	ce := &contract.Error{Code: contract.CodeProviderError, Message: "internal error"}
+	errors.As(cause, &ce)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	es, err := o.read(rctx)
+	if err != nil {
+		return contract.OutcomeUnknown, nil, &contract.Error{Code: ce.Code,
+			Message: ce.Message + " (the zone could not be read again, so part of the change may have been made; check the zone)"}
+	}
+	ch := zoneChanges(o.Before, plain(es))
+	if len(ch.Add) == 0 && len(ch.Remove) == 0 {
+		return contract.OutcomeUnchanged, nil, &contract.Error{Code: ce.Code,
+			Message: ce.Message + " (the zone was left unchanged)"}
+	}
+	return contract.OutcomeChanged, ch, &contract.Error{Code: ce.Code,
+		Message: fmt.Sprintf("%s (part of the change was made: the zone now has %d record(s) added and %d removed; check the zone)",
+			ce.Message, len(ch.Add), len(ch.Remove))}
+}
+
+// zoneChanges lists what after has that before lacks and the reverse,
+// comparing name, type and value: a TTL a DNS host stores differently from
+// the one asked for is no change. SOA and apex NS are left out, as in every
+// plan (a serial moves with any write).
+func zoneChanges(before, after []contract.Record) *contract.Changes {
+	ch := &contract.Changes{Add: []contract.Record{}, Remove: []contract.Record{}}
+	in := func(list []contract.Record) map[string]bool {
+		m := map[string]bool{}
+		for _, r := range list {
+			m[key(r)] = true
+		}
+		return m
+	}
+	had, has := in(before), in(after)
+	seen := map[string]bool{}
+	for _, r := range after {
+		if k := key(r); checkForbidden(r) == nil && !had[k] && !seen[k] {
+			seen[k] = true
+			ch.Add = append(ch.Add, r)
+		}
+	}
+	for _, r := range before {
+		if k := key(r); checkForbidden(r) == nil && !has[k] && !seen[k] {
+			seen[k] = true
+			ch.Remove = append(ch.Remove, r)
+		}
+	}
+	return ch
 }
 
 // DeleteRecords removes existing records matching the input. Deleting
