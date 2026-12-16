@@ -30,6 +30,9 @@ import (
 //     they are read back without it;
 //   - the API refuses a TTL under 30 seconds; with no TTL the zone's default
 //     (1800) is used;
+//   - it refuses an underscore in the name of an A or AAAA record, and CAA
+//     records are not supported here: both are refused before anything is
+//     sent (CheckRecords);
 //   - TXT values are stored as given, split into 255-byte strings by the name
 //     servers; double quotes round-trip, a backslash is refused;
 //   - records are single objects with an ID, so appends and deletes touch only
@@ -276,12 +279,28 @@ func doFromLibdns(rec libdns.Record) (doRecord, error) {
 		}
 		out.Data = f[3]
 	case "CAA":
-		return out, fmt.Errorf("CAA records are not supported for DigitalOcean")
+		return out, &contract.Error{Code: contract.CodeUnsupported, Message: "DigitalOcean does not support CAA records"}
+	case "A", "AAAA":
+		if strings.Contains(out.Name, "_") {
+			return out, &contract.Error{Code: contract.CodeUnsupported,
+				Message: fmt.Sprintf("DigitalOcean does not accept an underscore in the name of an %s record (%q)", out.Type, rr.Name)}
+		}
 	}
 	if doHasTarget[out.Type] && !strings.HasSuffix(out.Data, ".") {
 		out.Data += "."
 	}
 	return out, nil
+}
+
+// CheckRecords refuses, before anything is written and in dry runs, what
+// doFromLibdns would refuse while writing (dnsops.RecordChecker, issue #170).
+func (p *digitalOceanProvider) CheckRecords(_ string, add, _ []libdns.Record) error {
+	for _, r := range add {
+		if _, err := doFromLibdns(r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // matches reports whether the existing record r is what want describes: same

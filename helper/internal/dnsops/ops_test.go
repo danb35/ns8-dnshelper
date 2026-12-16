@@ -1033,3 +1033,83 @@ func TestZoneChangesIgnoresTTLAndSOA(t *testing.T) {
 		t.Fatalf("a TTL or SOA serial is no change: %+v", ch)
 	}
 }
+
+// checkingFake refuses MX records, as a provider's RecordChecker would.
+type checkingFake struct {
+	*fakedns.Fake
+	checked int
+	keep    []string
+}
+
+func (c *checkingFake) CheckRecords(_ string, add, keep []libdns.Record) error {
+	c.checked++
+	c.keep = nil
+	for _, r := range keep {
+		c.keep = append(c.keep, r.RR().Data)
+	}
+	for _, r := range add {
+		if r.RR().Type == "MX" {
+			return &contract.Error{Code: contract.CodeUnsupported, Message: "no MX here"}
+		}
+	}
+	return nil
+}
+
+// A provider's own refusal comes before any write and in dry runs (#170).
+func TestRecordCheckerRefusesBeforeWriting(t *testing.T) {
+	ctx := context.Background()
+	mx := rec("@", "MX", "10 mail.example.com.")
+	old := rec("www", "A", "192.0.2.1")
+	runs := map[string]func(*Ops, bool) error{
+		"append": func(o *Ops, dry bool) error {
+			_, err := o.AppendRecords(ctx, []contract.Record{mx}, dry)
+			return err
+		},
+		"set": func(o *Ops, dry bool) error {
+			_, err := o.SetRecords(ctx, []contract.Record{mx}, contract.ModeRRset, nil, dry)
+			return err
+		},
+		"apply": func(o *Ops, dry bool) error {
+			_, err := o.ApplyChanges(ctx, []contract.Record{old}, []contract.Record{mx}, dry)
+			return err
+		},
+	}
+	for name, run := range runs {
+		for _, dry := range []bool{false, true} {
+			f := fakedns.New(zone)
+			f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second})
+			c := &checkingFake{Fake: f}
+			wantCode(t, run(&Ops{Provider: c, Zone: zone}, dry), contract.CodeUnsupported)
+			for _, op := range f.Ops() {
+				if op != "get" {
+					t.Fatalf("%s dry run %v: a refused record must not write, calls: %v", name, dry, f.Ops())
+				}
+			}
+		}
+	}
+	// Accepted records are written; with nothing to add the check is skipped.
+	f := fakedns.New(zone)
+	f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second})
+	c := &checkingFake{Fake: f}
+	o := &Ops{Provider: c, Zone: zone}
+	ok(t)(o.AppendRecords(ctx, []contract.Record{rec("mail", "TXT", "fine")}, false))
+	ok(t)(o.ApplyChanges(ctx, []contract.Record{old}, nil, false))
+	if c.checked != 1 {
+		t.Fatalf("checked %d times, want 1", c.checked)
+	}
+}
+
+// The checker sees the records that stay: not those the change removes.
+func TestRecordCheckerGetsTheRecordsThatStay(t *testing.T) {
+	ctx := context.Background()
+	f := fakedns.New(zone)
+	f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second},
+		libdns.RR{Name: "www", Type: "A", Data: "192.0.2.2", TTL: 300 * time.Second})
+	c := &checkingFake{Fake: f}
+	o := &Ops{Provider: c, Zone: zone}
+	ok(t)(o.ApplyChanges(ctx, []contract.Record{rec("www", "A", "192.0.2.1")},
+		[]contract.Record{rec("www", "A", "192.0.2.3")}, true))
+	if len(c.keep) != 1 || c.keep[0] != "192.0.2.2" {
+		t.Fatalf("keep %v", c.keep)
+	}
+}

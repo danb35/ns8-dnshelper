@@ -124,6 +124,16 @@ change event when zones change (follow the documented event naming convention).
 
 Checklist, in addition to the usual live test against a real zone (README's Providers section):
 
+- **Refuse early (issue #170).** When the adapter refuses a record for a reason it knows without
+  asking the DNS host (a type it lacks, a field it cannot store), also implement
+  `dnsops.RecordChecker` with the same check, so the refusal comes before any write and in dry
+  runs. Otherwise `set-records` and `apply-changes` find it only after deleting the records being
+  replaced. The check also gets the zone's records that stay, for rules that depend on them.
+  Linode (`lnFromLibdns`: CAA flags, SRV names, HTTPS/SVCB), DigitalOcean (`doFromLibdns`: CAA,
+  an underscore in an A or AAAA name) and Hetzner (TXT encoding; one TTL per name and type, from
+  the `libdns/hetzner` documentation, not tested live: **VERIFY**) do this. TXT characters a
+  provider cannot store are refused earlier still, by `TXTForbidden` in the registry.
+
 - **Zero-value check (issue [#19](https://github.com/danb35/ns8-dnshelper/issues/19)).** Before
   trusting a new provider package with SRV (or anything else with a numeric sub-field that's
   routinely 0 -- SRV priority/weight, HTTPS/SVCB priority, a null MX's preference), read how it
@@ -503,7 +513,8 @@ records, add these", previewed and then applied. Build that once:
 - **Failed writes (issue #169, 2026-12-16).** A provider package writes record by record, and a
   request can fail after the DNS host applied it, so a failed write may have changed part of the
   zone even after the restore. All the write operations now check every record to add before the
-  first write, dry runs included (#170). After any write that fails once the zone was read, the
+  first write, dry runs included, and ask the provider too when it implements `RecordChecker`
+  (#170). After any write that fails once the zone was read, the
   helper reads the zone again (20 s, even past the timeout) and compares it with `before`, without
   TTL, SOA or apex NS: `outcome` is `unchanged`, `changed` (with `changes`: what the zone actually
   gained and lost) or `unknown` (the zone could not be read), and the error message says the same.

@@ -15,6 +15,7 @@ import (
 	"github.com/libdns/libdns"
 
 	"github.com/danb35/ns8-dnshelper/helper/internal/contract"
+	"github.com/danb35/ns8-dnshelper/helper/internal/dnsops"
 )
 
 // fakeDO is an in-memory DigitalOcean domain records API for example.com.
@@ -229,5 +230,53 @@ func TestDigitalOceanSkipsSOA(t *testing.T) {
 		{"id": 2, "type": "NS", "name": "@", "data": "ns1.digitalocean.com", "ttl": 1800}}
 	if got := doData(t, p); len(got) != 1 || got[0] != "@ NS ns1.digitalocean.com." {
 		t.Fatalf("%v", got)
+	}
+}
+
+var _ dnsops.RecordChecker = (*digitalOceanProvider)(nil)
+
+// What DigitalOcean refuses is refused before anything is written, and by a
+// dry run too (issue #170): here the old A record would be deleted first.
+func TestDigitalOceanRefusesUnsupportedRecordsBeforeWriting(t *testing.T) {
+	cases := map[string]contract.Record{
+		"caa":                  {Name: "@", Type: "CAA", Data: `0 issue "letsencrypt.org"`, TTL: 300},
+		"underscore-a-name":    {Name: "_bad", Type: "A", Data: "192.0.2.2", TTL: 300},
+		"underscore-aaaa-name": {Name: "x_y", Type: "AAAA", Data: "2001:db8::2", TTL: 300},
+	}
+	for name, add := range cases {
+		for _, dry := range []bool{false, true} {
+			f := &fakeDO{nextID: 2, domains: []string{"example.com"}, recs: []map[string]any{
+				{"id": 1, "type": "A", "name": "www", "data": "192.0.2.1", "ttl": 300},
+			}}
+			var mu sync.Mutex
+			var writes []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					mu.Lock()
+					writes = append(writes, r.Method)
+					mu.Unlock()
+				}
+				f.ServeHTTP(w, r)
+			}))
+			p := &digitalOceanProvider{APIToken: "tok", baseURL: srv.URL, pageSize: 2}
+			o := &dnsops.Ops{Provider: p, Zone: "example.com"}
+			_, err := o.ApplyChanges(context.Background(),
+				[]contract.Record{{Name: "www", Type: "A", Data: "192.0.2.1"}}, []contract.Record{add}, dry)
+			srv.Close()
+			var ce *contract.Error
+			if !errors.As(err, &ce) || ce.Code != contract.CodeUnsupported {
+				t.Fatalf("%s dry run %v: want an unsupported error, got %v", name, dry, err)
+			}
+			if len(writes) != 0 {
+				t.Fatalf("%s dry run %v: the refused record caused writes: %v", name, dry, writes)
+			}
+		}
+	}
+	// An underscore is fine in other names (TXT, SRV live under one).
+	if err := (&digitalOceanProvider{}).CheckRecords("example.com.", []libdns.Record{
+		libdns.RR{Name: "_dmarc", Type: "TXT", Data: "v=DMARC1; p=none"},
+		libdns.RR{Name: "_sip._tcp", Type: "SRV", Data: "0 0 5060 sip.example.com."},
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/libdns/libdns"
 
 	"github.com/danb35/ns8-dnshelper/helper/internal/contract"
+	"github.com/danb35/ns8-dnshelper/helper/internal/dnsops"
 )
 
 // fakeLinode is an in-memory Linode Domains API holding example.com (ID 7).
@@ -240,5 +241,62 @@ func TestLinodeZonesAndErrors(t *testing.T) {
 	f.forbid = true
 	if _, err := p.ListZones(ctx); !errors.As(err, &ce) || ce.Code != contract.CodeUnsupported {
 		t.Fatalf("forbidden list: %v", err)
+	}
+}
+
+var _ dnsops.RecordChecker = (*linodeProvider)(nil)
+
+// What Linode cannot store is refused before anything is written, and by a
+// dry run too (issue #170; the CAA case is jmartens's regression test).
+func TestLinodeRefusesUnsupportedRecordsBeforeWriting(t *testing.T) {
+	cases := []struct {
+		name string
+		rec  contract.Record
+	}{
+		{"caa-flags", contract.Record{Name: "@", Type: "CAA", Data: `128 issue "letsencrypt.org"`, TTL: 300}},
+		{"srv-below-service", contract.Record{Name: "_sip._tcp.office", Type: "SRV", Data: "0 0 5060 sip.example.com.", TTL: 300}},
+		{"https", contract.Record{Name: "@", Type: "HTTPS", Data: "1 . alpn=h2", TTL: 300}},
+	}
+	for _, tt := range cases {
+		for _, dry := range []bool{false, true} {
+			name := tt.name
+			if dry {
+				name += "-dry-run"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := &fakeLinode{
+					domains: []lnDomain{{ID: 7, Domain: "example.com", Type: "master"}},
+					nextID:  2,
+					recs: []map[string]any{{
+						"id": 1, "type": "CAA", "name": "", "target": "letsencrypt.org",
+						"tag": "issue", "ttl_sec": 300,
+					}},
+				}
+				var mu sync.Mutex
+				var writes []string
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet {
+						mu.Lock()
+						writes = append(writes, r.Method)
+						mu.Unlock()
+					}
+					f.ServeHTTP(w, r)
+				}))
+				defer server.Close()
+				p := &linodeProvider{APIToken: "tok", baseURL: server.URL, pageSize: 2}
+				o := &dnsops.Ops{Provider: p, Zone: "example.com"}
+				// rrset mode: the existing CAA would be deleted first
+				_, err := o.SetRecords(context.Background(), []contract.Record{tt.rec}, contract.ModeRRset, nil, dry)
+				var ce *contract.Error
+				if !errors.As(err, &ce) || ce.Code != contract.CodeUnsupported {
+					t.Fatalf("want an unsupported error, got %v", err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(writes) != 0 {
+					t.Fatalf("the refused record caused writes: %v", writes)
+				}
+			})
+		}
 	}
 }
