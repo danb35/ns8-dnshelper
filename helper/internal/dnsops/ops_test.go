@@ -824,3 +824,62 @@ func TestDiffRecordsAddOnly(t *testing.T) {
 		t.Fatalf("add-only diff: %+v", r.Changes)
 	}
 }
+
+// An addition that does not convert to a libdns record is refused before
+// anything is written, also in a dry run, on every write path (issue #170;
+// cases from jmartens's regression tests).
+func TestInvalidAdditionRefusedBeforeWriting(t *testing.T) {
+	ctx := context.Background()
+	old := rec("www", "A", "192.0.2.1")
+	bad := rec("www", "A", "not-an-ip")
+	cases := []struct {
+		name string
+		run  func(*Ops, bool) error
+	}{
+		{"append", func(o *Ops, dry bool) error {
+			_, err := o.AppendRecords(ctx, []contract.Record{bad}, dry)
+			return err
+		}},
+		{"set", func(o *Ops, dry bool) error {
+			_, err := o.SetRecords(ctx, []contract.Record{bad}, contract.ModeRRset, nil, dry)
+			return err
+		}},
+		{"apply", func(o *Ops, dry bool) error {
+			_, err := o.ApplyChanges(ctx, []contract.Record{old}, []contract.Record{bad}, dry)
+			return err
+		}},
+	}
+	for _, tt := range cases {
+		for _, dry := range []bool{false, true} {
+			name := tt.name
+			if dry {
+				name += "-dry-run"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := fakedns.New(zone)
+				f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second})
+				wantCode(t, tt.run(newOps(f), dry), contract.CodeInvalidRequest)
+				for _, op := range f.Ops() {
+					if op != "get" {
+						t.Fatalf("an invalid addition must not write, calls: %v", f.Ops())
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestInvalidAdditionRefusedBeforeAtomicWrite(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		f := fakedns.New(zone)
+		f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second})
+		a := &atomicFake{Fake: f}
+		o := &Ops{Provider: a, Zone: zone}
+		_, err := o.ApplyChanges(context.Background(), []contract.Record{rec("www", "A", "192.0.2.1")},
+			[]contract.Record{rec("www", "A", "not-an-ip")}, dry)
+		wantCode(t, err, contract.CodeInvalidRequest)
+		if a.calls != 0 {
+			t.Fatalf("dry run %v: an invalid addition must not write, %d atomic changes", dry, a.calls)
+		}
+	}
+}
