@@ -121,16 +121,37 @@ func libFor(existing []entry, recs []contract.Record) ([]libdns.Record, error) {
 	return out, nil
 }
 
-// convertible checks that every record to add converts to a libdns record
-// (an A record's address parses, an MX has a preference, ...). Called right
-// after planning, so an invalid value is refused before anything is written,
-// and by a dry run too: otherwise the delete-and-append path would find it
-// only after deleting the records it replaces (issue #170).
-func convertible(add []contract.Record) error {
+// RecordChecker is implemented by providers that refuse some records for
+// reasons known without asking the DNS host (a record type it lacks, a field
+// it cannot store). CheckRecords gets the records to add, converted, and
+// returns the provider's refusal, a contract.Error with code "unsupported"
+// or "invalid_request" (any other error is reported as a provider error).
+// It must not call the DNS host.
+type RecordChecker interface {
+	CheckRecords(zone string, recs []libdns.Record) error
+}
+
+// checkAdditions checks that every record to add converts to a libdns record
+// (an A record's address parses, an MX has a preference, ...) and that the
+// provider takes it (RecordChecker). Called right after planning, so such a
+// record is refused before anything is written, and by a dry run too:
+// otherwise the delete-and-append path would find it only after deleting the
+// records it replaces (issue #170).
+func (o *Ops) checkAdditions(add []contract.Record) error {
+	libs := make([]libdns.Record, 0, len(add))
 	for _, r := range add {
-		if _, err := toLibdns(r); err != nil {
+		l, err := toLibdns(r)
+		if err != nil {
 			return err
 		}
+		libs = append(libs, l)
+	}
+	c, ok := o.Provider.(RecordChecker)
+	if !ok || len(libs) == 0 {
+		return nil
+	}
+	if err := c.CheckRecords(ZoneFQDN(o.Zone), libs); err != nil {
+		return ProviderError(err, o.Secrets)
 	}
 	return nil
 }
@@ -207,7 +228,7 @@ func (o *Ops) AppendRecords(ctx context.Context, input []contract.Record, dryRun
 	if err := CheckAfter(o.Zone, plan); err != nil {
 		return contract.Response{}, err
 	}
-	if err := convertible(plan.Add); err != nil {
+	if err := o.checkAdditions(plan.Add); err != nil {
 		return contract.Response{}, err
 	}
 	resp := contract.Response{OK: true, DryRun: dryRun, Records: []contract.Record{}, Changes: changes(plan)}
@@ -256,7 +277,7 @@ func (o *Ops) SetRecords(ctx context.Context, input []contract.Record, mode stri
 	if err := CheckAfter(o.Zone, plan); err != nil {
 		return contract.Response{}, err
 	}
-	if err := convertible(plan.Add); err != nil {
+	if err := o.checkAdditions(plan.Add); err != nil {
 		return contract.Response{}, err
 	}
 	resp := contract.Response{OK: true, DryRun: dryRun, Records: []contract.Record{}, Changes: changes(plan)}
@@ -365,7 +386,7 @@ func (o *Ops) ApplyChanges(ctx context.Context, remove, add []contract.Record, d
 	if err := CheckAfter(o.Zone, plan); err != nil {
 		return contract.Response{}, err
 	}
-	if err := convertible(plan.Add); err != nil {
+	if err := o.checkAdditions(plan.Add); err != nil {
 		return contract.Response{}, err
 	}
 	resp := contract.Response{OK: true, DryRun: dryRun, Records: []contract.Record{}, Changes: changes(plan)}
