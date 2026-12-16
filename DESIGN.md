@@ -128,8 +128,11 @@ Checklist, in addition to the usual live test against a real zone (README's Prov
   asking the DNS host (a type it lacks, a field it cannot store), also implement
   `dnsops.RecordChecker` with the same check, so the refusal comes before any write and in dry
   runs. Otherwise `set-records` and `apply-changes` find it only after deleting the records being
-  replaced. Linode does this (`CheckRecords` runs `lnFromLibdns`); Hetzner's TXT rules and
-  DigitalOcean's CAA refusal are still found late.
+  replaced. The check also gets the zone's records that stay, for rules that depend on them.
+  Linode (`lnFromLibdns`: CAA flags, SRV names, HTTPS/SVCB), DigitalOcean (`doFromLibdns`: CAA,
+  an underscore in an A or AAAA name) and Hetzner (TXT encoding; one TTL per name and type, from
+  the `libdns/hetzner` documentation, not tested live: **VERIFY**) do this. TXT characters a
+  provider cannot store are refused earlier still, by `TXTForbidden` in the registry.
 
 - **Zero-value check (issue [#19](https://github.com/danb35/ns8-dnshelper/issues/19)).** Before
   trusting a new provider package with SRV (or anything else with a numeric sub-field that's

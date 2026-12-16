@@ -1038,11 +1038,16 @@ func TestZoneChangesIgnoresTTLAndSOA(t *testing.T) {
 type checkingFake struct {
 	*fakedns.Fake
 	checked int
+	keep    []string
 }
 
-func (c *checkingFake) CheckRecords(_ string, recs []libdns.Record) error {
+func (c *checkingFake) CheckRecords(_ string, add, keep []libdns.Record) error {
 	c.checked++
-	for _, r := range recs {
+	c.keep = nil
+	for _, r := range keep {
+		c.keep = append(c.keep, r.RR().Data)
+	}
+	for _, r := range add {
 		if r.RR().Type == "MX" {
 			return &contract.Error{Code: contract.CodeUnsupported, Message: "no MX here"}
 		}
@@ -1091,5 +1096,20 @@ func TestRecordCheckerRefusesBeforeWriting(t *testing.T) {
 	ok(t)(o.ApplyChanges(ctx, []contract.Record{old}, nil, false))
 	if c.checked != 1 {
 		t.Fatalf("checked %d times, want 1", c.checked)
+	}
+}
+
+// The checker sees the records that stay: not those the change removes.
+func TestRecordCheckerGetsTheRecordsThatStay(t *testing.T) {
+	ctx := context.Background()
+	f := fakedns.New(zone)
+	f.Seed(libdns.RR{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 300 * time.Second},
+		libdns.RR{Name: "www", Type: "A", Data: "192.0.2.2", TTL: 300 * time.Second})
+	c := &checkingFake{Fake: f}
+	o := &Ops{Provider: c, Zone: zone}
+	ok(t)(o.ApplyChanges(ctx, []contract.Record{rec("www", "A", "192.0.2.1")},
+		[]contract.Record{rec("www", "A", "192.0.2.3")}, true))
+	if len(c.keep) != 1 || c.keep[0] != "192.0.2.2" {
+		t.Fatalf("keep %v", c.keep)
 	}
 }

@@ -350,8 +350,8 @@ func lnFromLibdns(rec libdns.Record) (lnRecord, error) {
 
 // CheckRecords refuses, before anything is written and in dry runs, what
 // lnFromLibdns would refuse while writing (dnsops.RecordChecker, issue #170).
-func (p *linodeProvider) CheckRecords(_ string, recs []libdns.Record) error {
-	for _, r := range recs {
+func (p *linodeProvider) CheckRecords(_ string, add, _ []libdns.Record) error {
+	for _, r := range add {
 		if _, err := lnFromLibdns(r); err != nil {
 			return err
 		}
