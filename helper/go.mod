@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.0
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.1
-	github.com/aws/aws-sdk-go-v2/service/route53 v1.75.1
+	github.com/aws/aws-sdk-go-v2/service/route53 v1.76.0
 	github.com/libdns/cloudns v1.2.0
 	github.com/libdns/hetzner/v2 v2.0.1
 	github.com/libdns/libdns v1.1.1
